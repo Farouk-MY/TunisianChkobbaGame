@@ -35,8 +35,11 @@ class PlayingCardWidget extends StatelessWidget {
         duration: const Duration(milliseconds: 200),
         width: width,
         height: height,
-        transform: Matrix4.identity()
-          ..translate(0.0, isSelected ? -10.0 : 0.0),
+        transform: Matrix4.translationValues(
+          0.0,
+          isSelected ? -10.0 : 0.0,
+          0.0,
+        ),
         child: Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -175,77 +178,106 @@ class PlayingCardWidget extends StatelessWidget {
   }
 
   Widget _buildFaceCardIllustration(Color cardColor) {
-    // Decorative face card design
+    final assetPath = _getFaceCardAsset();
+    final faceLabel = _getFaceCardName();
+
     return Container(
-      width: width * 0.7,
-      height: height * 0.5,
+      width: width * 0.72,
+      height: height * 0.56,
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBF0),
+        borderRadius: BorderRadius.circular(width * 0.09),
+        border: Border.all(color: cardColor.withAlpha(135), width: 1.1),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular((width * 0.09) - 1),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (assetPath != null)
+              Image.asset(
+                assetPath,
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, __, ___) => _buildFallbackFaceEmblem(
+                  cardColor,
+                  faceLabel,
+                ),
+              )
+            else
+              _buildFallbackFaceEmblem(cardColor, faceLabel),
+
+            // Subtle nameplate badge at bottom of royal portrait
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 1.5, horizontal: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBF0).withAlpha(225),
+                  border: Border(
+                    top: BorderSide(
+                      color: cardColor.withAlpha(110),
+                      width: 0.7,
+                    ),
+                  ),
+                ),
+                child: Text(
+                  faceLabel.toUpperCase(),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: (width * 0.11).clamp(6.5, 9.5),
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.4,
+                    color: cardColor,
+                    height: 1.05,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+
+            // Corner suit indicator accent inside artwork frame
+            Positioned(
+              top: 2,
+              left: 3,
+              child: Text(
+                card.getSuitSymbol(),
+                style: TextStyle(
+                  fontSize: (width * 0.11).clamp(7.0, 10.0),
+                  color: cardColor,
+                  height: 1,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFallbackFaceEmblem(Color cardColor, String faceLabel) {
+    return Container(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [
-            cardColor.withAlpha(30),
-            cardColor.withAlpha(60),
-          ],
+          colors: [cardColor.withAlpha(24), cardColor.withAlpha(56)],
         ),
-        borderRadius: BorderRadius.circular(width * 0.08),
-        border: Border.all(color: cardColor.withAlpha(100), width: 1),
       ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          // Decorative frame
-          Positioned.fill(
-            child: CustomPaint(
-              painter: _FaceCardFramePainter(cardColor),
-            ),
-          ),
-          
-          // Crown or symbol
-          Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (card.rank == 13) // King
-                Icon(Icons.workspace_premium, color: cardColor, size: width * 0.25)
-              else if (card.rank == 12) // Queen
-                Icon(Icons.auto_awesome, color: cardColor, size: width * 0.25)
-              else // Jack
-                Icon(Icons.person, color: cardColor, size: width * 0.25),
-              
-              const SizedBox(height: 2),
-              
-              Text(
-                _getFaceCardName(),
-                style: TextStyle(
-                  fontSize: width * 0.12,
-                  fontWeight: FontWeight.bold,
-                  color: cardColor,
-                ),
-              ),
-            ],
-          ),
-          
-          // Suit symbols on corners
-          Positioned(
-            top: 2,
-            left: 2,
-            child: Text(
-              card.getSuitSymbol(),
-              style: TextStyle(fontSize: width * 0.1, color: cardColor),
-            ),
-          ),
-          Positioned(
-            bottom: 2,
-            right: 2,
-            child: Transform.rotate(
-              angle: 3.14159,
-              child: Text(
-                card.getSuitSymbol(),
-                style: TextStyle(fontSize: width * 0.1, color: cardColor),
-              ),
-            ),
-          ),
-        ],
+      child: Center(
+        child: Icon(
+          card.rank == 13
+              ? Icons.workspace_premium
+              : card.rank == 12
+                  ? Icons.auto_awesome
+                  : Icons.shield,
+          color: cardColor,
+          size: width * 0.28,
+        ),
       ),
     );
   }
@@ -322,50 +354,27 @@ class PlayingCardWidget extends StatelessWidget {
     }
   }
 
+  String? _getFaceCardAsset() {
+    switch (card.rank) {
+      case 11:
+        return 'assets/images/cards/kawel.png';
+      case 12:
+        return 'assets/images/cards/moujira.png';
+      case 13:
+        return 'assets/images/cards/ray.png';
+      default:
+        return null;
+    }
+  }
+
   String _getFaceCardName() {
     switch (card.rank) {
-      case 11: return 'Fante';
-      case 12: return 'Cavallo';
-      case 13: return 'Re';
+      case 11: return 'Kawel';
+      case 12: return 'Moujira';
+      case 13: return 'Ray';
       default: return '';
     }
   }
-}
-
-/// Face card decorative frame painter
-class _FaceCardFramePainter extends CustomPainter {
-  final Color color;
-  _FaceCardFramePainter(this.color);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color.withAlpha(40)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-
-    // Draw decorative corners
-    final cornerSize = size.width * 0.2;
-    
-    // Top-left
-    canvas.drawLine(Offset(0, cornerSize), Offset(0, 0), paint);
-    canvas.drawLine(const Offset(0, 0), Offset(cornerSize, 0), paint);
-    
-    // Top-right
-    canvas.drawLine(Offset(size.width - cornerSize, 0), Offset(size.width, 0), paint);
-    canvas.drawLine(Offset(size.width, 0), Offset(size.width, cornerSize), paint);
-    
-    // Bottom-left
-    canvas.drawLine(Offset(0, size.height - cornerSize), Offset(0, size.height), paint);
-    canvas.drawLine(Offset(0, size.height), Offset(cornerSize, size.height), paint);
-    
-    // Bottom-right
-    canvas.drawLine(Offset(size.width - cornerSize, size.height), Offset(size.width, size.height), paint);
-    canvas.drawLine(Offset(size.width, size.height - cornerSize), Offset(size.width, size.height), paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// Diamond pattern background painter

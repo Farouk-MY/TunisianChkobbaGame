@@ -4,17 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/constants/app_strings.dart';
 import '../../../../core/constants/game_constants.dart';
 import '../../../../core/services/audio_service.dart';
+import '../../../../core/services/profile_service.dart';
 import '../../../../core/theme/theme_provider.dart';
 
-/// Game configuration result from the setup dialog.
+/// Game configuration result from the Nouvelle Partie setup screen.
 class GameConfig {
   final int playerCount;
   final int targetScore;
   final String aiDifficulty;
   final String playerName;
   final bool isTeamMode;
+  final int turnTimeoutSeconds;
 
   const GameConfig({
     required this.playerCount,
@@ -22,78 +25,182 @@ class GameConfig {
     required this.aiDifficulty,
     required this.playerName,
     required this.isTeamMode,
+    this.turnTimeoutSeconds = GameConstants.turnTimeout,
   });
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Public entry point
-// ─────────────────────────────────────────────────────────────────────────────
 class GameSetupDialog extends StatelessWidget {
   const GameSetupDialog({super.key});
 
+  /// Opens the full-screen themed Nouvelle Partie screen edge-to-edge.
   static Future<GameConfig?> show(BuildContext context) {
-    return showModalBottomSheet<GameConfig>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withAlpha(160),
-      builder: (_) => const _GameSetupSheet(),
+    return Navigator.of(context).push<GameConfig>(
+      PageRouteBuilder<GameConfig>(
+        pageBuilder: (_, __, ___) => const _GameSetupScreen(),
+        transitionsBuilder: (_, animation, __, child) {
+          return FadeTransition(
+            opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.96, end: 1.0).animate(
+                CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+              ),
+              child: child,
+            ),
+          );
+        },
+        transitionDuration: const Duration(milliseconds: 240),
+        reverseTransitionDuration: const Duration(milliseconds: 180),
+      ),
     );
   }
 
   @override
-  Widget build(BuildContext context) => const _GameSetupSheet();
+  Widget build(BuildContext context) => const _GameSetupScreen();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Sheet
-// ─────────────────────────────────────────────────────────────────────────────
-class _GameSetupSheet extends StatefulWidget {
-  const _GameSetupSheet();
+class _DifficultyOption {
+  final String id;
+  final String emoji;
+  final String label;
+  final String tag;
+  final String description;
+
+  const _DifficultyOption({
+    required this.id,
+    required this.emoji,
+    required this.label,
+    required this.tag,
+    required this.description,
+  });
+}
+
+class _TimerOption {
+  final int seconds;
+  final String label;
+  final String subLabel;
+
+  const _TimerOption({
+    required this.seconds,
+    required this.label,
+    required this.subLabel,
+  });
+}
+
+class _GameSetupScreen extends StatefulWidget {
+  const _GameSetupScreen();
 
   @override
-  State<_GameSetupSheet> createState() => _GameSetupSheetState();
+  State<_GameSetupScreen> createState() => _GameSetupScreenState();
 }
 
-class _GameSetupSheetState extends State<_GameSetupSheet>
-    with SingleTickerProviderStateMixin {
-  int _score = 21;
-  String _difficulty = GameConstants.aiMedium;
-  bool _isTeam = false;
-  final _nameCtrl = TextEditingController(text: 'Joueur');
-  final _audio = AudioService();
-  late AnimationController _pulse;
+class _GameSetupScreenState extends State<_GameSetupScreen> {
+  static const List<int> _scores = GameConstants.availableTargetScores;
 
-  static const _scores = [11, 21];
-  static const _diffs = [
-    ('easy',   '🌿', 'Facile'),
-    ('medium', '⚔️',  'Moyen'),
-    ('hard',   '🔥', 'Pro'),
-    ('expert', '👑', 'Expert'),
+  static const List<_DifficultyOption> _difficulties = [
+    _DifficultyOption(
+      id: GameConstants.aiEasy,
+      emoji: '🌿',
+      label: 'Facile',
+      tag: 'Détente',
+      description: 'Captures simples et jeu accessible pour s\'entraîner.',
+    ),
+    _DifficultyOption(
+      id: GameConstants.aiMedium,
+      emoji: '⚔️',
+      label: 'Moyen',
+      tag: 'LiteRT IA',
+      description: 'IA neuronale équilibrée pour des duels compétitifs.',
+    ),
+    _DifficultyOption(
+      id: GameConstants.aiHard,
+      emoji: '🔥',
+      label: 'Pro',
+      tag: 'Tactique',
+      description: 'IA LiteRT + anticipation des réponses adverses.',
+    ),
+    _DifficultyOption(
+      id: GameConstants.aiExpert,
+      emoji: '👑',
+      label: 'Expert',
+      tag: 'Maître',
+      description: 'Priorité Bermila, Dinari & contrôle du plateau.',
+    ),
   ];
+
+  static const List<_TimerOption> _timers = [
+    _TimerOption(seconds: 0, label: 'Sans', subLabel: 'Illimité'),
+    _TimerOption(seconds: 30, label: '30s', subLabel: 'Rapide'),
+    _TimerOption(seconds: 45, label: '45s', subLabel: 'Standard'),
+    _TimerOption(seconds: 60, label: '60s', subLabel: 'Confort'),
+  ];
+
+  static const String _prefNameKey = 'player_name';
+  static const String _prefScoreKey = 'setup_target_score';
+  static const String _prefDiffKey = 'setup_ai_difficulty';
+  static const String _prefTimerKey = 'setup_turn_timer';
+
+  int _score = GameConstants.defaultTargetScore;
+  String _difficulty = GameConstants.aiMedium;
+  int _turnTimeoutSeconds = GameConstants.turnTimeout;
+  final TextEditingController _nameCtrl = TextEditingController(text: 'Joueur');
+  final AudioService _audio = AudioService();
 
   @override
   void initState() {
     super.initState();
-    _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1800),
-    )..repeat(reverse: true);
-    _loadName();
+    _loadSavedPrefs();
   }
 
-  Future<void> _loadName() async {
-    final p = await SharedPreferences.getInstance();
-    final v = p.getString('player_name');
-    if (v != null && v.isNotEmpty && mounted) {
-      setState(() => _nameCtrl.text = v);
+  String? _readProfileDisplayName() {
+    try {
+      final profile = Provider.of<ProfileService>(context, listen: false);
+      final name = profile.displayName.trim();
+      if (name.isNotEmpty && name != 'Joueur') {
+        return name;
+      }
+    } catch (_) {
+      // Isolated tests may mount GameSetupDialog without ProfileService.
+    }
+    return null;
+  }
+
+  Future<void> _loadSavedPrefs() async {
+    final profileName = _readProfileDisplayName();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      final savedName = prefs.getString(_prefNameKey);
+      final savedScore = prefs.getInt(_prefScoreKey);
+      final savedDiff = prefs.getString(_prefDiffKey);
+      final savedTimer = prefs.getInt(_prefTimerKey);
+
+      setState(() {
+        if (savedName != null &&
+            savedName.trim().isNotEmpty &&
+            savedName.trim() != 'Joueur') {
+          _nameCtrl.text = savedName.trim();
+        } else if (profileName != null) {
+          _nameCtrl.text = profileName;
+        }
+        if (savedScore != null && _scores.contains(savedScore)) {
+          _score = savedScore;
+        }
+        if (savedDiff != null && _difficulties.any((d) => d.id == savedDiff)) {
+          _difficulty = savedDiff;
+        }
+        if (savedTimer != null && _timers.any((t) => t.seconds == savedTimer)) {
+          _turnTimeoutSeconds = savedTimer;
+        }
+      });
+    } catch (_) {
+      if (mounted && profileName != null) {
+        setState(() => _nameCtrl.text = profileName);
+      }
     }
   }
 
   @override
   void dispose() {
-    _pulse.dispose();
     _nameCtrl.dispose();
     super.dispose();
   }
@@ -102,403 +209,122 @@ class _GameSetupSheetState extends State<_GameSetupSheet>
 
   Future<void> _start() async {
     _tap();
-    final name = _nameCtrl.text.trim().isEmpty ? 'Joueur' : _nameCtrl.text.trim();
-    final p = await SharedPreferences.getInstance();
-    await p.setString('player_name', name);
+    final trimmed = _nameCtrl.text.trim();
+    final playerName = trimmed.isEmpty ? 'Joueur' : trimmed;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await Future.wait([
+        prefs.setString(_prefNameKey, playerName),
+        prefs.setInt(_prefScoreKey, _score),
+        prefs.setString(_prefDiffKey, _difficulty),
+        prefs.setInt(_prefTimerKey, _turnTimeoutSeconds),
+      ]);
+    } catch (_) {}
+
     if (!mounted) return;
     Navigator.pop(
       context,
       GameConfig(
-        playerCount: _isTeam ? 4 : 2,
+        playerCount: 2,
         targetScore: _score,
         aiDifficulty: _difficulty,
-        playerName: name,
-        isTeamMode: _isTeam,
+        playerName: playerName,
+        isTeamMode: false,
+        turnTimeoutSeconds: _turnTimeoutSeconds,
       ),
     );
   }
 
+  _DifficultyOption get _selectedDifficulty =>
+      _difficulties.firstWhere((d) => d.id == _difficulty);
+
+  String get _timerBadgeText =>
+      _turnTimeoutSeconds == 0 ? 'Sans chrono' : '${_turnTimeoutSeconds}s';
+
   @override
   Widget build(BuildContext context) {
-    final theme = Provider.of<ThemeProvider>(context, listen: false);
+    final theme = context.watch<ThemeProvider>();
     final isRed = theme.isRedTheme;
 
-    final bg      = isRed ? const Color(0xFF0F0710) : Colors.white;
-    final card    = isRed ? const Color(0xFF1C0D1A) : const Color(0xFFEAE5E8);
-    final accent  = isRed ? AppColors.gold : AppColors.primaryRed;
-    final onAcc   = isRed ? const Color(0xFF1A060E) : Colors.white;
-    final txt     = isRed ? Colors.white : const Color(0xFF17101A);
-    final sub     = isRed ? Colors.white38 : Colors.black38;
-    final border  = isRed ? Colors.white.withAlpha(15) : Colors.black.withAlpha(10);
+    return Scaffold(
+      resizeToAvoidBottomInset: true,
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: isRed ? AppColors.primaryGradient : AppColors.whiteGradient,
+        ),
+        child: Stack(
+          children: [
+            RepaintBoundary(child: _buildBackgroundAccents(isRed)),
+            SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compactH = constraints.maxHeight < 370;
+                  final horizontalPad = constraints.maxWidth < 680 ? 12.0 : 20.0;
+                  final twoColumns = constraints.maxWidth >= 560;
+                  final needsScroll = !twoColumns || constraints.maxHeight < 325;
 
-    final bottom = MediaQuery.of(context).padding.bottom;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        border: Border.all(color: accent.withAlpha(30), width: 1),
+                  return Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPad,
+                      compactH ? 6 : 10,
+                      horizontalPad,
+                      compactH ? 8 : 12,
+                    ),
+                    child: Column(
+                      children: [
+                        _buildTopBar(theme, isRed, compactH),
+                        SizedBox(height: compactH ? 6 : 10),
+                        Expanded(
+                          child: needsScroll
+                              ? SingleChildScrollView(
+                                  child: _buildDashboard(
+                                    isRed: isRed,
+                                    twoColumns: twoColumns,
+                                    compactH: compactH,
+                                    fillHeight: false,
+                                  ),
+                                )
+                              : _buildDashboard(
+                                  isRed: isRed,
+                                  twoColumns: twoColumns,
+                                  compactH: compactH,
+                                  fillHeight: true,
+                                ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
-      padding: EdgeInsets.fromLTRB(16, 0, 16, bottom + 12),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+    );
+  }
+
+  Widget _buildBackgroundAccents(bool isRed) {
+    final symbolColor = isRed
+        ? Colors.white.withAlpha(18)
+        : AppColors.primaryRed.withAlpha(16);
+    return IgnorePointer(
+      child: Stack(
         children: [
-
-          // ── Handle ──────────────────────────────────────────────────────
-          const SizedBox(height: 8),
-          Container(
-            width: 36, height: 3,
-            decoration: BoxDecoration(
-              color: accent.withAlpha(70),
-              borderRadius: BorderRadius.circular(3),
+          Positioned(
+            top: 28,
+            right: 48,
+            child: Text(
+              AppStrings.diamondSymbol,
+              style: TextStyle(fontSize: 42, color: symbolColor),
             ),
           ),
-          const SizedBox(height: 8),
-
-          // ── HEADER ROW ──────────────────────────────────────────────────
-          Row(
-            children: [
-              AnimatedBuilder(
-                animation: _pulse,
-                builder: (_, __) => Container(
-                  width: 40, height: 40,
-                  decoration: BoxDecoration(
-                    gradient: AppColors.goldGradient,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.gold.withAlpha(
-                            (60 + (_pulse.value * 70)).toInt()),
-                        blurRadius: 12,
-                      ),
-                    ],
-                  ),
-                  child: const Center(
-                    child: Text('🎴', style: TextStyle(fontSize: 20)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('NOUVELLE PARTIE',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900,
-                          color: txt,
-                          letterSpacing: 0.8,
-                        )),
-                    Text('Chkobba Tunisienne',
-                        style: TextStyle(fontSize: 10, color: sub)),
-                  ],
-                ),
-              ),
-              GestureDetector(
-                onTap: () => Navigator.pop(context),
-                child: Container(
-                  width: 28, height: 28,
-                  decoration: BoxDecoration(
-                    color: accent.withAlpha(12),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: accent.withAlpha(35)),
-                  ),
-                  child: Icon(Icons.close_rounded, size: 14, color: sub),
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 8),
-          Divider(height: 1, color: border),
-          const SizedBox(height: 8),
-
-          // ── BODY: 2-column layout ────────────────────────────────────────
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-
-                // ── LEFT COLUMN ──────────────────────────────────────────
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-
-                      // Mode de jeu
-                      _label('⚔️  MODE', accent),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _ModeChip(
-                              emoji: '🤺',
-                              title: '1 VS 1',
-                              subLabel: 'vs IA',
-                              selected: !_isTeam,
-                              comingSoon: false,
-                              accent: accent,
-                              onAcc: onAcc,
-                              card: card,
-                              txt: txt,
-                              subColor: sub,
-                              onTap: () {
-                                _tap();
-                                setState(() => _isTeam = false);
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _ModeChip(
-                              emoji: '👥',
-                              title: '2 VS 2',
-                              subLabel: 'Équipe',
-                              selected: _isTeam,
-                              comingSoon: true,
-                              accent: accent,
-                              onAcc: onAcc,
-                              card: card,
-                              txt: txt,
-                              subColor: sub,
-                              onTap: null,
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      // Joueur
-                      _label('👤  JOUEUR', accent),
-                      const SizedBox(height: 6),
-                      Container(
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: card,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: border, width: 1),
-                        ),
-                        child: TextField(
-                          controller: _nameCtrl,
-                          style: TextStyle(
-                            color: txt,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          maxLength: 14,
-                          cursorColor: accent,
-                          decoration: InputDecoration(
-                            counterText: '',
-                            hintText: 'Votre nom',
-                            hintStyle: TextStyle(
-                              color: txt.withAlpha(50),
-                              fontSize: 13,
-                            ),
-                            border: InputBorder.none,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 12,
-                            ),
-                            prefixIcon: Icon(
-                              Icons.person_outline_rounded,
-                              color: accent,
-                              size: 18,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(width: 12),
-
-                // ── RIGHT COLUMN ─────────────────────────────────────────
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-
-                      // Score
-                      _label('🏆  SCORE CIBLE', accent),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: _scores.map((s) {
-                          final sel = _score == s;
-                          return Expanded(
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                  right: s == _scores.last ? 0 : 7),
-                              child: GestureDetector(
-                                onTap: () {
-                                  _tap();
-                                  setState(() => _score = s);
-                                },
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 160),
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 8),
-                                  decoration: BoxDecoration(
-                                    color: sel ? accent : card,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: sel
-                                          ? accent
-                                          : accent.withAlpha(20),
-                                      width: 1.5,
-                                    ),
-                                    boxShadow: sel
-                                        ? [
-                                            BoxShadow(
-                                              color: accent.withAlpha(60),
-                                              blurRadius: 8,
-                                            )
-                                          ]
-                                        : null,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        '$s',
-                                        style: TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w900,
-                                          color: sel ? onAcc : txt,
-                                        ),
-                                      ),
-                                      Text(
-                                        'pts',
-                                        style: TextStyle(
-                                          fontSize: 8,
-                                          color: sel
-                                              ? onAcc.withAlpha(150)
-                                              : sub,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      // Difficulté — 2×2 grid
-                      _label('🧠  DIFFICULTÉ IA', accent),
-                      const SizedBox(height: 6),
-                      Column(
-                        children: [
-                          // Row 1: Facile + Moyen
-                          Row(
-                            children: [0, 1].map((i) {
-                              final d = _diffs[i];
-                              final sel = _difficulty == d.$1;
-                              return Expanded(
-                                child: Padding(
-                                  padding:
-                                      EdgeInsets.only(right: i == 0 ? 7 : 0),
-                                  child: _DiffTile(
-                                    emoji: d.$2,
-                                    label: d.$3,
-                                    selected: sel,
-                                    accent: accent,
-                                    onAcc: onAcc,
-                                    card: card,
-                                    txt: txt,
-                                    sub: sub,
-                                    onTap: () {
-                                      _tap();
-                                      setState(() => _difficulty = d.$1);
-                                    },
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                          const SizedBox(height: 7),
-                          // Row 2: Pro + Expert
-                          Row(
-                            children: [2, 3].map((i) {
-                              final d = _diffs[i];
-                              final sel = _difficulty == d.$1;
-                              return Expanded(
-                                child: Padding(
-                                  padding:
-                                      EdgeInsets.only(right: i == 2 ? 7 : 0),
-                                  child: _DiffTile(
-                                    emoji: d.$2,
-                                    label: d.$3,
-                                    selected: sel,
-                                    accent: accent,
-                                    onAcc: onAcc,
-                                    card: card,
-                                    txt: txt,
-                                    sub: sub,
-                                    onTap: () {
-                                      _tap();
-                                      setState(() => _difficulty = d.$1);
-                                    },
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 10),
-
-          // ── JOUER button ────────────────────────────────────────────────
-          AnimatedBuilder(
-            animation: _pulse,
-            builder: (_, __) => GestureDetector(
-              onTap: _start,
-              child: Container(
-                width: double.infinity,
-                height: 48,
-                decoration: BoxDecoration(
-                  gradient: isRed
-                      ? AppColors.goldGradient
-                      : AppColors.primaryGradient,
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: accent.withAlpha(
-                          (80 + (_pulse.value * 90)).toInt()),
-                      blurRadius: 18,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.play_arrow_rounded, color: onAcc, size: 22),
-                    const SizedBox(width: 8),
-                    Text(
-                      'JOUER',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                        color: onAcc,
-                        letterSpacing: 3,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+          Positioned(
+            bottom: 18,
+            left: 32,
+            child: Text(
+              AppStrings.heartSymbol,
+              style: TextStyle(fontSize: 46, color: symbolColor),
             ),
           ),
         ],
@@ -506,213 +332,770 @@ class _GameSetupSheetState extends State<_GameSetupSheet>
     );
   }
 
-  Widget _label(String text, Color accent) => Text(
-        text,
-        style: TextStyle(
-          fontSize: 9,
-          fontWeight: FontWeight.w800,
-          color: accent,
-          letterSpacing: 1.4,
+  Widget _buildTopBar(ThemeProvider theme, bool isRed, bool compact) {
+    final titleColor = isRed ? AppColors.white : AppColors.grey900;
+    final accent = isRed ? AppColors.gold : AppColors.primaryRed;
+    final pillBg = isRed ? Colors.white.withAlpha(24) : AppColors.white;
+    final pillBorder = isRed
+        ? Colors.white.withAlpha(65)
+        : AppColors.primaryRed.withAlpha(45);
+
+    return Row(
+      children: [
+        _IconCircleButton(
+          key: const ValueKey('setup_back_button'),
+          icon: Icons.arrow_back_ios_new_rounded,
+          color: titleColor,
+          background: pillBg,
+          borderColor: pillBorder,
+          onTap: () {
+            _tap();
+            Navigator.pop(context);
+          },
         ),
-      );
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// _ModeChip
-// ─────────────────────────────────────────────────────────────────────────────
-class _ModeChip extends StatelessWidget {
-  final String emoji;
-  final String title;
-  final String subLabel;
-  final bool selected;
-  final bool comingSoon;
-  final Color accent;
-  final Color onAcc;
-  final Color card;
-  final Color txt;
-  final Color subColor;
-  final VoidCallback? onTap;
-
-  const _ModeChip({
-    required this.emoji,
-    required this.title,
-    required this.subLabel,
-    required this.selected,
-    required this.comingSoon,
-    required this.accent,
-    required this.onAcc,
-    required this.card,
-    required this.txt,
-    required this.subColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-        decoration: BoxDecoration(
-          gradient: selected
-              ? LinearGradient(
-                  colors: [accent, Color.lerp(accent, Colors.black, 0.18)!],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                )
-              : null,
-          color: selected ? null : card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: selected ? accent : accent.withAlpha(30),
-            width: selected ? 2 : 1,
-          ),
-          boxShadow: selected
-              ? [BoxShadow(color: accent.withAlpha(70), blurRadius: 14)]
-              : null,
-        ),
-        child: Stack(
-          clipBehavior: Clip.none,
-          alignment: Alignment.center,
-          children: [
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  emoji,
-                  style: TextStyle(
-                    fontSize: 26,
-                    color: comingSoon ? txt.withAlpha(45) : null,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w900,
-                    color: selected
-                        ? onAcc
-                        : comingSoon
-                            ? txt.withAlpha(70)
-                            : txt,
-                    letterSpacing: 0.6,
-                  ),
-                ),
-                Text(
-                  subLabel,
-                  style: TextStyle(
-                    fontSize: 9,
-                    color: selected ? onAcc.withAlpha(170) : subColor,
-                  ),
-                ),
-              ],
-            ),
-            if (comingSoon)
-              Positioned(
-                top: -8,
-                right: -8,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                  decoration: BoxDecoration(
-                    gradient: AppColors.goldGradient,
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.gold.withAlpha(90),
-                        blurRadius: 8,
-                      ),
-                    ],
-                  ),
+        const SizedBox(width: 10),
+        _MiniSuitEmblem(isRed: isRed),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: ShaderMask(
+                  shaderCallback: (bounds) => LinearGradient(
+                    colors: isRed
+                        ? const [AppColors.white, AppColors.gold]
+                        : const [AppColors.primaryRed, AppColors.gold],
+                  ).createShader(bounds),
                   child: Text(
-                    'BIENTÔT',
+                    'NOUVELLE PARTIE',
                     style: TextStyle(
-                      fontSize: 7,
+                      fontSize: compact ? 18 : 21,
                       fontWeight: FontWeight.w900,
-                      color: AppColors.darkRed,
-                      letterSpacing: 0.5,
+                      color: AppColors.white,
+                      letterSpacing: 0.9,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ),
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: pillBorder),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.sports_esports_rounded, size: 13, color: accent),
+                    const SizedBox(width: 5),
+                    Text(
+                      '1 VS 1 • 40 cartes',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: titleColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        _IconCircleButton(
+          key: const ValueKey('setup_theme_toggle'),
+          icon: theme.themeIconAlt,
+          color: titleColor,
+          background: pillBg,
+          borderColor: pillBorder,
+          onTap: () {
+            _tap();
+            theme.toggleTheme();
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDashboard({
+    required bool isRed,
+    required bool twoColumns,
+    required bool compactH,
+    required bool fillHeight,
+  }) {
+    final leftCard = _buildGlassPanel(
+      isRed: isRed,
+      padding: EdgeInsets.all(compactH ? 10 : 12),
+      child: _buildLeftPanel(isRed: isRed, compact: compactH),
+    );
+    final rightCard = _buildGlassPanel(
+      isRed: isRed,
+      padding: EdgeInsets.all(compactH ? 10 : 12),
+      child: _buildRightPanel(
+        isRed: isRed,
+        compact: compactH,
+        expandToFill: fillHeight,
+      ),
+    );
+
+    if (!twoColumns) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          leftCard,
+          const SizedBox(height: 10),
+          rightCard,
+        ],
+      );
+    }
+
+    return Row(
+      crossAxisAlignment:
+          fillHeight ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+      children: [
+        Expanded(flex: 5, child: leftCard),
+        SizedBox(width: compactH ? 10 : 14),
+        Expanded(flex: 6, child: rightCard),
+      ],
+    );
+  }
+
+  Widget _buildGlassPanel({
+    required bool isRed,
+    required EdgeInsetsGeometry padding,
+    required Widget child,
+  }) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: isRed
+              ? [Colors.white.withAlpha(34), Colors.white.withAlpha(14)]
+              : const [AppColors.white, AppColors.grey50],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isRed ? Colors.white.withAlpha(65) : AppColors.grey300,
+          width: 1.2,
+        ),
+        boxShadow: isRed
+            ? null
+            : [
+                BoxShadow(
+                  color: AppColors.grey300.withAlpha(90),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+      ),
+      child: child,
+    );
+  }
+
+  Widget _buildLeftPanel({required bool isRed, required bool compact}) {
+    final accent = isRed ? AppColors.gold : AppColors.primaryRed;
+    final txt = isRed ? AppColors.white : AppColors.grey900;
+    final sub = isRed ? Colors.white.withAlpha(190) : AppColors.grey600;
+    final tileBg = isRed ? Colors.black.withAlpha(46) : AppColors.grey100;
+    final tileBorder = isRed ? Colors.white.withAlpha(42) : AppColors.grey300;
+    final onSelected = isRed ? AppColors.darkRed : AppColors.white;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SectionHeader(
+              icon: Icons.person_rounded,
+              label: 'JOUEUR',
+              color: accent,
+            ),
+            SizedBox(height: compact ? 4 : 6),
+            Container(
+              constraints: const BoxConstraints(minHeight: 42),
+              decoration: BoxDecoration(
+                color: tileBg,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: tileBorder),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                children: [
+                  Icon(Icons.badge_outlined, size: 18, color: accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _nameCtrl,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: txt,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Votre pseudo...',
+                        hintStyle: TextStyle(color: sub, fontSize: 12.5),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
+        ),
+        SizedBox(height: compact ? 8 : 10),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SectionHeader(
+              icon: Icons.emoji_events_rounded,
+              label: 'SCORE CIBLE',
+              color: accent,
+            ),
+            SizedBox(height: compact ? 4 : 6),
+            Row(
+              children: _scores.map((scoreValue) {
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: scoreValue == _scores.last ? 0 : 7,
+                    ),
+                    child: _ThemeOptionPill(
+                      key: ValueKey('score_$scoreValue'),
+                      title: '$scoreValue',
+                      subTitle: 'points',
+                      selected: _score == scoreValue,
+                      isRedTheme: isRed,
+                      tileBg: tileBg,
+                      tileBorder: tileBorder,
+                      txt: txt,
+                      sub: sub,
+                      onSelected: onSelected,
+                      onTap: () {
+                        _tap();
+                        setState(() => _score = scoreValue);
+                      },
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+        SizedBox(height: compact ? 8 : 10),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SectionHeader(
+              icon: Icons.timer_outlined,
+              label: 'CHRONOMÈTRE PAR TOUR',
+              color: accent,
+            ),
+            SizedBox(height: compact ? 4 : 6),
+            Row(
+              children: _timers.map((option) {
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: option == _timers.last ? 0 : 6,
+                    ),
+                    child: _ThemeOptionPill(
+                      key: ValueKey('timer_${option.seconds}'),
+                      title: option.label,
+                      subTitle: option.subLabel,
+                      selected: _turnTimeoutSeconds == option.seconds,
+                      isRedTheme: isRed,
+                      tileBg: tileBg,
+                      tileBorder: tileBorder,
+                      txt: txt,
+                      sub: sub,
+                      onSelected: onSelected,
+                      onTap: () {
+                        _tap();
+                        setState(() => _turnTimeoutSeconds = option.seconds);
+                      },
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRightPanel({
+    required bool isRed,
+    required bool compact,
+    required bool expandToFill,
+  }) {
+    final accent = isRed ? AppColors.gold : AppColors.primaryRed;
+    final txt = isRed ? AppColors.white : AppColors.grey900;
+    final sub = isRed ? Colors.white.withAlpha(195) : AppColors.grey600;
+    final tileBg = isRed ? Colors.black.withAlpha(46) : AppColors.grey100;
+    final tileBorder = isRed ? Colors.white.withAlpha(42) : AppColors.grey300;
+    final onSelected = isRed ? AppColors.darkRed : AppColors.white;
+
+    Widget buildDiffPair(_DifficultyOption left, _DifficultyOption right) {
+      return Row(
+        children: [
+          Expanded(
+            child: _DiffCardTile(
+              option: left,
+              selected: _difficulty == left.id,
+              isRedTheme: isRed,
+              tileBg: tileBg,
+              tileBorder: tileBorder,
+              txt: txt,
+              sub: sub,
+              onSelected: onSelected,
+              onTap: () {
+                _tap();
+                setState(() => _difficulty = left.id);
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _DiffCardTile(
+              option: right,
+              selected: _difficulty == right.id,
+              isRedTheme: isRed,
+              tileBg: tileBg,
+              tileBorder: tileBorder,
+              txt: txt,
+              sub: sub,
+              onSelected: onSelected,
+              onTap: () {
+                _tap();
+                setState(() => _difficulty = right.id);
+              },
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      mainAxisSize: expandToFill ? MainAxisSize.max : MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SectionHeader(
+              icon: Icons.psychology_rounded,
+              label: 'DIFFICULTÉ IA',
+              color: accent,
+            ),
+            SizedBox(height: compact ? 4 : 6),
+            buildDiffPair(_difficulties[0], _difficulties[1]),
+            SizedBox(height: compact ? 6 : 8),
+            buildDiffPair(_difficulties[2], _difficulties[3]),
+          ],
+        ),
+        SizedBox(height: compact ? 6 : 8),
+        Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: compact ? 6 : 8,
+          ),
+          decoration: BoxDecoration(
+            color: tileBg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: tileBorder),
+          ),
+          child: Row(
+            children: [
+              Text(
+                _selectedDifficulty.emoji,
+                style: const TextStyle(fontSize: 15),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _selectedDifficulty.description,
+                  style: TextStyle(fontSize: 11.5, color: sub),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: compact ? 6 : 8),
+        _buildLaunchButton(isRed: isRed, onSelected: onSelected),
+      ],
+    );
+  }
+
+  Widget _buildLaunchButton({
+    required bool isRed,
+    required Color onSelected,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: const ValueKey('start_game_button'),
+        onTap: _start,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          height: 46,
+          decoration: BoxDecoration(
+            gradient: isRed
+                ? AppColors.goldGradient
+                : const LinearGradient(
+                    colors: [AppColors.primaryRed, AppColors.secondaryRed],
+                  ),
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [
+              BoxShadow(
+                color: (isRed ? AppColors.gold : AppColors.primaryRed)
+                    .withAlpha(75),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.play_arrow_rounded, size: 24, color: onSelected),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'JOUER • ${_selectedDifficulty.label.toUpperCase()} • $_score PTS • $_timerBadgeText',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    color: onSelected,
+                    letterSpacing: 0.6,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// _DiffTile — horizontal row diff chip for 2×2 grid
-// ─────────────────────────────────────────────────────────────────────────────
-class _DiffTile extends StatelessWidget {
-  final String emoji;
-  final String label;
-  final bool selected;
-  final Color accent;
-  final Color onAcc;
-  final Color card;
-  final Color txt;
-  final Color sub;
+class _IconCircleButton extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final Color background;
+  final Color borderColor;
   final VoidCallback onTap;
 
-  const _DiffTile({
-    required this.emoji,
-    required this.label,
-    required this.selected,
-    required this.accent,
-    required this.onAcc,
-    required this.card,
-    required this.txt,
-    required this.sub,
+  const _IconCircleButton({
+    super.key,
+    required this.icon,
+    required this.color,
+    required this.background,
+    required this.borderColor,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-        decoration: BoxDecoration(
-          color: selected ? accent : card,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected ? accent : accent.withAlpha(20),
-            width: 1.5,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: borderColor),
           ),
-          boxShadow: selected
-              ? [BoxShadow(color: accent.withAlpha(60), blurRadius: 8)]
-              : null,
+          child: Icon(icon, size: 19, color: color),
         ),
-        child: Row(
-          children: [
-            Text(emoji, style: const TextStyle(fontSize: 16)),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                label,
+      ),
+    );
+  }
+}
+
+class _MiniSuitEmblem extends StatelessWidget {
+  final bool isRed;
+
+  const _MiniSuitEmblem({required this.isRed});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 44,
+      height: 36,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Transform.translate(
+            offset: const Offset(-9, 1),
+            child: _miniCard(AppStrings.heartSymbol, AppColors.primaryRed),
+          ),
+          Transform.translate(
+            offset: const Offset(9, -1),
+            child: _miniCard(AppStrings.diamondSymbol, AppColors.gold),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniCard(String symbol, Color color) {
+    return Container(
+      width: 20,
+      height: 29,
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: isRed ? Colors.transparent : AppColors.grey300,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x36000000),
+            offset: Offset(0, 2),
+            blurRadius: 4,
+          ),
+        ],
+      ),
+      child: Center(
+        child: Text(
+          symbol,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: color,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  const _SectionHeader({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 14, color: color),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w800,
+            color: color,
+            letterSpacing: 1.0,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ThemeOptionPill extends StatelessWidget {
+  final String title;
+  final String subTitle;
+  final bool selected;
+  final bool isRedTheme;
+  final Color tileBg;
+  final Color tileBorder;
+  final Color txt;
+  final Color sub;
+  final Color onSelected;
+  final VoidCallback onTap;
+
+  const _ThemeOptionPill({
+    super.key,
+    required this.title,
+    required this.subTitle,
+    required this.selected,
+    required this.isRedTheme,
+    required this.tileBg,
+    required this.tileBorder,
+    required this.txt,
+    required this.sub,
+    required this.onSelected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 46),
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+          decoration: BoxDecoration(
+            gradient: selected
+                ? (isRedTheme
+                    ? AppColors.goldGradient
+                    : const LinearGradient(
+                        colors: [AppColors.primaryRed, AppColors.secondaryRed],
+                      ))
+                : null,
+            color: selected ? null : tileBg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected
+                  ? (isRedTheme ? AppColors.gold : AppColors.primaryRed)
+                  : tileBorder,
+              width: selected ? 1.5 : 1.0,
+            ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                title,
                 style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: selected ? onAcc : sub,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w900,
+                  color: selected ? onSelected : txt,
+                  height: 1.1,
                 ),
+              ),
+              const SizedBox(height: 1),
+              Text(
+                subTitle,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? onSelected.withAlpha(210) : sub,
+                ),
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DiffCardTile extends StatelessWidget {
+  final _DifficultyOption option;
+  final bool selected;
+  final bool isRedTheme;
+  final Color tileBg;
+  final Color tileBorder;
+  final Color txt;
+  final Color sub;
+  final Color onSelected;
+  final VoidCallback onTap;
+
+  const _DiffCardTile({
+    required this.option,
+    required this.selected,
+    required this.isRedTheme,
+    required this.tileBg,
+    required this.tileBorder,
+    required this.txt,
+    required this.sub,
+    required this.onSelected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: ValueKey('diff_${option.id}'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 46),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            gradient: selected
+                ? (isRedTheme
+                    ? AppColors.goldGradient
+                    : const LinearGradient(
+                        colors: [AppColors.primaryRed, AppColors.secondaryRed],
+                      ))
+                : null,
+            color: selected ? null : tileBg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected
+                  ? (isRedTheme ? AppColors.gold : AppColors.primaryRed)
+                  : tileBorder,
+              width: selected ? 1.5 : 1.0,
             ),
-            if (selected)
-              Container(
-                width: 5,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: onAcc.withAlpha(180),
-                  shape: BoxShape.circle,
+          ),
+          child: Row(
+            children: [
+              Text(option.emoji, style: const TextStyle(fontSize: 17)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      option.label,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: selected ? onSelected : txt,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      option.tag,
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? onSelected.withAlpha(205) : sub,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
               ),
-          ],
+              if (selected)
+                Icon(Icons.check_circle_rounded, size: 15, color: onSelected),
+            ],
+          ),
         ),
       ),
     );

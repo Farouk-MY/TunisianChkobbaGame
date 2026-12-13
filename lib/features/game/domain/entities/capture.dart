@@ -1,6 +1,7 @@
 // lib/features/game/domain/entities/capture.dart
 
 import 'package:equatable/equatable.dart';
+import '../../../../core/constants/game_constants.dart';
 import 'card.dart';
 
 /// Type of capture that occurred
@@ -121,10 +122,12 @@ class Capture extends Equatable {
 
   // ==================== VALIDATION METHODS ====================
 
-  /// Validate that this capture is legal according to game rules
+  /// Validate that this capture is structurally valid according to game rules
   bool isValid() {
-    // No capture is always valid (card goes to table)
-    if (isNoCapture) return true;
+    // No capture must contain no captured cards and cannot score a Chkobba
+    if (isNoCapture) {
+      return capturedCards.isEmpty && !isChkobba;
+    }
 
     // Single capture: played card value must match captured card value
     if (isSingleCapture) {
@@ -132,9 +135,11 @@ class Capture extends Equatable {
       return playedCard.value == capturedCards.first.value;
     }
 
-    // Sum capture: played card value must equal sum of captured cards
+    // Sum capture: at least 2 distinct cards whose values sum to played card value
     if (isSumCapture) {
-      if (capturedCards.isEmpty) return false;
+      if (capturedCards.length < 2) return false;
+      final uniqueIds = capturedCards.map((c) => c.id).toSet();
+      if (uniqueIds.length != capturedCards.length) return false;
       return playedCard.value == totalCapturedValue;
     }
 
@@ -273,7 +278,9 @@ class Capture extends Equatable {
 
 // ==================== HELPER: CAPTURE VALIDATOR ====================
 
-/// Validates and creates captures according to Chkobba rules
+/// Validates and discovers captures according to Tunisian Chkobba rules.
+///
+/// Serves as the single authoritative source of truth for capture legality.
 class CaptureValidator {
   /// Find all valid single-card captures for a played card
   static List<Card> findSingleMatches(Card playedCard, List<Card> tableCards) {
@@ -282,16 +289,14 @@ class CaptureValidator {
         .toList();
   }
 
-  /// Find all valid sum combinations for a played card
-  /// Returns a list of possible capture combinations
+  /// Find all mathematical 2+ card combinations on [tableCards] summing to [playedCard.value].
   static List<List<Card>> findSumCombinations(
-      Card playedCard,
-      List<Card> tableCards,
-      ) {
+    Card playedCard,
+    List<Card> tableCards,
+  ) {
     final combinations = <List<Card>>[];
     final targetValue = playedCard.value;
 
-    // Try all possible combinations of table cards
     _findCombinations(
       tableCards,
       targetValue,
@@ -303,14 +308,94 @@ class CaptureValidator {
     return combinations;
   }
 
+  /// Find legal sum combinations under active game rules.
+  ///
+  /// When [GameConstants.singleMatchPriority] is true and a single-card match
+  /// exists on the table, sum combinations are disallowed.
+  static List<List<Card>> findLegalSumCombinations(
+    Card playedCard,
+    List<Card> tableCards,
+  ) {
+    if (GameConstants.singleMatchPriority &&
+        findSingleMatches(playedCard, tableCards).isNotEmpty) {
+      return const [];
+    }
+    return findSumCombinations(playedCard, tableCards);
+  }
+
+  /// Check whether [playedCard] has at least one legal capture on [tableCards].
+  static bool hasAnyCapture(Card playedCard, List<Card> tableCards) {
+    return findSingleMatches(playedCard, tableCards).isNotEmpty ||
+        findLegalSumCombinations(playedCard, tableCards).isNotEmpty;
+  }
+
+  /// Validate if a capture selection is legal according to Chkobba rules.
+  static bool isValidCaptureSelection({
+    required Card playedCard,
+    required List<Card> selectedCards,
+    required List<Card> tableCards,
+    List<Card>? playerHand,
+  }) {
+    if (playerHand != null && !playerHand.contains(playedCard)) {
+      return false;
+    }
+
+    if (selectedCards.isEmpty) {
+      if (GameConstants.captureMandatory &&
+          hasAnyCapture(playedCard, tableCards)) {
+        return false;
+      }
+      return true;
+    }
+
+    final selectedIds = <String>{};
+    for (final card in selectedCards) {
+      if (!selectedIds.add(card.id) || !tableCards.contains(card)) {
+        return false;
+      }
+    }
+
+    if (selectedCards.length == 1) {
+      return playedCard.value == selectedCards.first.value;
+    }
+
+    if (GameConstants.singleMatchPriority &&
+        findSingleMatches(playedCard, tableCards).isNotEmpty) {
+      return false;
+    }
+
+    final sum = selectedCards.fold<int>(0, (total, card) => total + card.value);
+    return playedCard.value == sum;
+  }
+
+  /// Select the default best legal capture (single match first, then largest sum).
+  static List<Card> getBestCapture({
+    required Card playedCard,
+    required List<Card> tableCards,
+  }) {
+    final singleMatches = findSingleMatches(playedCard, tableCards);
+    if (singleMatches.isNotEmpty) {
+      return [singleMatches.first];
+    }
+
+    final sumCombinations = findLegalSumCombinations(playedCard, tableCards);
+    if (sumCombinations.isNotEmpty) {
+      final sorted = List<List<Card>>.from(sumCombinations)
+        ..sort((a, b) => b.length.compareTo(a.length));
+      return sorted.first;
+    }
+
+    return const [];
+  }
+
   /// Recursive helper to find all combinations that sum to target
   static void _findCombinations(
-      List<Card> cards,
-      int target,
-      List<Card> current,
-      int startIndex,
-      List<List<Card>> results,
-      ) {
+    List<Card> cards,
+    int target,
+    List<Card> current,
+    int startIndex,
+    List<List<Card>> results,
+  ) {
     final currentSum = current.fold<int>(0, (sum, card) => sum + card.value);
 
     // Found a valid combination
@@ -335,11 +420,18 @@ class CaptureValidator {
   /// Check if played card results in a Chkobba
   /// (captures all cards on the table, but not on final move)
   static bool isChkobba(
-      List<Card> capturedCards,
-      List<Card> tableCards,
-      bool isFinalMove,
-      ) {
-    if (isFinalMove) return false;
-    return capturedCards.length == tableCards.length && tableCards.isNotEmpty;
+    List<Card> capturedCards,
+    List<Card> tableCards,
+    bool isFinalMove,
+  ) {
+    if (isFinalMove ||
+        tableCards.isEmpty ||
+        capturedCards.length != tableCards.length) {
+      return false;
+    }
+    final tableIds = tableCards.map((c) => c.id).toSet();
+    final capturedIds = capturedCards.map((c) => c.id).toSet();
+    return capturedIds.length == tableIds.length &&
+        capturedIds.containsAll(tableIds);
   }
 }

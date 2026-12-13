@@ -5,12 +5,14 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../domain/entities/player.dart';
 
-/// Premium round / game-end score board with full score breakdown.
+/// Round / game-end scoreboard displaying all five official Tunisian Chkobba
+/// scoring categories (Cartes, Dinari, 7 de Dinari, Bermila, Chkobba).
 class RoundScoreBoard extends StatefulWidget {
   final Player humanPlayer;
   final Player aiPlayer;
   final bool isGameEnd;
   final bool isHumanWinner;
+  final bool isRedTheme;
   final VoidCallback? onContinue;
   final VoidCallback? onPlayAgain;
   final VoidCallback? onHome;
@@ -21,6 +23,7 @@ class RoundScoreBoard extends StatefulWidget {
     required this.aiPlayer,
     this.isGameEnd = false,
     this.isHumanWinner = false,
+    this.isRedTheme = true,
     this.onContinue,
     this.onPlayAgain,
     this.onHome,
@@ -41,7 +44,7 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
   void initState() {
     super.initState();
     _controller = AnimationController(
-      duration: const Duration(milliseconds: 500),
+      duration: const Duration(milliseconds: 420),
       vsync: this,
     );
     _scaleAnimation = CurvedAnimation(
@@ -52,15 +55,17 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
 
     if (!widget.isGameEnd) {
       _autoCloseTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-        if (mounted) {
-          setState(() {
-            _countdown--;
-            if (_countdown <= 0) {
-              timer.cancel();
-              widget.onContinue?.call();
-            }
-          });
+        if (!mounted) {
+          timer.cancel();
+          return;
         }
+        setState(() {
+          _countdown--;
+          if (_countdown <= 0) {
+            timer.cancel();
+            widget.onContinue?.call();
+          }
+        });
       });
     }
   }
@@ -72,40 +77,84 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
     super.dispose();
   }
 
-  // ── Score data ────────────────────────────────────────────────────
-  List<_ScoreItem> get _scoreItems => [
-        _ScoreItem(
-          icon: '📚',
-          label: 'Cartes',
-          humanVal: widget.humanPlayer.capturedCardCount,
-          aiVal: widget.aiPlayer.capturedCardCount,
-        ),
-        _ScoreItem(
-          icon: '💎',
-          label: 'Dinari',
-          humanVal: widget.humanPlayer.diamondsCount,
-          aiVal: widget.aiPlayer.diamondsCount,
-        ),
-        _ScoreItem(
-          icon: '⭐',
-          label: 'Settebello',
-          humanVal: widget.humanPlayer.hasSevenOfDiamonds ? 1 : 0,
-          aiVal: widget.aiPlayer.hasSevenOfDiamonds ? 1 : 0,
-        ),
-        _ScoreItem(
-          icon: '🏆',
-          label: 'Chkobba',
-          humanVal: widget.humanPlayer.chkobbas,
-          aiVal: widget.aiPlayer.chkobbas,
-        ),
-      ];
+  List<_ScoreItem> get _scoreItems {
+    final humanSevens = widget.humanPlayer.capturedSevens.length;
+    final aiSevens = widget.aiPlayer.capturedSevens.length;
+    final humanSixes = widget.humanPlayer.capturedSixes.length;
+    final aiSixes = widget.aiPlayer.capturedSixes.length;
+    final sevensTied = humanSevens == aiSevens;
+    final humanWinsBermila =
+        humanSevens > aiSevens || (sevensTied && humanSixes > aiSixes);
+    final aiWinsBermila =
+        aiSevens > humanSevens || (sevensTied && aiSixes > humanSixes);
+
+    return [
+      _ScoreItem(
+        icon: '📚',
+        label: 'Cartes',
+        humanDisplay: '${widget.humanPlayer.capturedCardCount}',
+        aiDisplay: '${widget.aiPlayer.capturedCardCount}',
+        humanWins: widget.humanPlayer.capturedCardCount >
+            widget.aiPlayer.capturedCardCount,
+        aiWins: widget.aiPlayer.capturedCardCount >
+            widget.humanPlayer.capturedCardCount,
+      ),
+      _ScoreItem(
+        icon: '💎',
+        label: 'Dinari',
+        humanDisplay: '${widget.humanPlayer.diamondsCount}',
+        aiDisplay: '${widget.aiPlayer.diamondsCount}',
+        humanWins:
+            widget.humanPlayer.diamondsCount > widget.aiPlayer.diamondsCount,
+        aiWins:
+            widget.aiPlayer.diamondsCount > widget.humanPlayer.diamondsCount,
+      ),
+      _ScoreItem(
+        icon: '⭐',
+        label: '7 de Dinari',
+        humanDisplay: widget.humanPlayer.hasSevenOfDiamonds ? '1' : '0',
+        aiDisplay: widget.aiPlayer.hasSevenOfDiamonds ? '1' : '0',
+        humanWins: widget.humanPlayer.hasSevenOfDiamonds &&
+            !widget.aiPlayer.hasSevenOfDiamonds,
+        aiWins: widget.aiPlayer.hasSevenOfDiamonds &&
+            !widget.humanPlayer.hasSevenOfDiamonds,
+      ),
+      _ScoreItem(
+        icon: '7️⃣',
+        label: sevensTied ? 'Bermila (7/6)' : 'Bermila (7)',
+        humanDisplay: sevensTied ? '$humanSevens ($humanSixes×6)' : '$humanSevens',
+        aiDisplay: sevensTied ? '$aiSevens ($aiSixes×6)' : '$aiSevens',
+        humanWins: humanWinsBermila,
+        aiWins: aiWinsBermila,
+      ),
+      _ScoreItem(
+        icon: '🏆',
+        label: 'Chkobba',
+        humanDisplay: '${widget.humanPlayer.chkobbas}',
+        aiDisplay: '${widget.aiPlayer.chkobbas}',
+        humanWins: widget.humanPlayer.chkobbas > widget.aiPlayer.chkobbas,
+        aiWins: widget.aiPlayer.chkobbas > widget.humanPlayer.chkobbas,
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
     final screenW = MediaQuery.of(context).size.width;
     final screenH = MediaQuery.of(context).size.height;
     final isSmall = screenH < 400;
-    final dialogWidth = (screenW * 0.7).clamp(280.0, 480.0);
+    final dialogWidth = (screenW * 0.72).clamp(280.0, 500.0);
+
+    final isRed = widget.isRedTheme;
+    final cardColors = isRed
+        ? const [Color(0xFF1F1222), Color(0xFF140914)]
+        : const [Color(0xFFFFFFFF), Color(0xFFF6F2F4)];
+    final accent = isRed ? AppColors.gold : AppColors.primaryRed;
+    final txt = isRed ? Colors.white : const Color(0xFF1B0E14);
+    final muted = isRed ? Colors.white60 : const Color(0xFF6B5861);
+    final border = isRed
+        ? AppColors.goldOpacity(0.28)
+        : AppColors.primaryRed.withAlpha(45);
 
     return ScaleTransition(
       scale: _scaleAnimation,
@@ -121,29 +170,18 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
             maxHeight: screenH * (isSmall ? 0.92 : 0.85),
           ),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [
-                Color(0xFF1E1E2E),
-                Color(0xFF141420),
-              ],
+              colors: cardColors,
             ),
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: AppColors.goldOpacity(0.25),
-              width: 1.5,
-            ),
+            border: Border.all(color: border, width: 1.5),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withAlpha(140),
-                blurRadius: 30,
-                spreadRadius: 5,
-              ),
-              BoxShadow(
-                color: AppColors.goldOpacity(0.08),
-                blurRadius: 40,
-                spreadRadius: 2,
+                color: Colors.black.withAlpha(isRed ? 140 : 45),
+                blurRadius: 24,
+                offset: const Offset(0, 6),
               ),
             ],
           ),
@@ -153,36 +191,49 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // ── Header with result ──
-                  _buildResultHeader(isSmall),
-
-                  // ── Main scores ──
-                  _buildMainScores(isSmall),
-
-                  // ── Divider ──
+                  _buildResultHeader(
+                    isSmall: isSmall,
+                    accent: accent,
+                    txt: txt,
+                    border: border,
+                  ),
+                  _buildMainScores(
+                    isSmall: isSmall,
+                    accent: accent,
+                    txt: txt,
+                    muted: muted,
+                  ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Divider(
-                      color: Colors.white.withAlpha(15),
+                      color: border,
                       height: 1,
                     ),
                   ),
-
-                  // ── Score breakdown ──
                   Padding(
                     padding: EdgeInsets.symmetric(
                       horizontal: isSmall ? 10 : 16,
                       vertical: isSmall ? 6 : 8,
                     ),
                     child: Column(
-                      children: _scoreItems.map((item) {
-                        return _buildScoreRow(item, isSmall);
-                      }).toList(),
+                      children: _scoreItems
+                          .map((item) => _buildScoreRow(
+                                item: item,
+                                isSmall: isSmall,
+                                accent: accent,
+                                txt: txt,
+                                muted: muted,
+                              ))
+                          .toList(),
                     ),
                   ),
-
-                  // ── Action buttons ──
-                  _buildActions(isSmall),
+                  _buildActions(
+                    isSmall: isSmall,
+                    accent: accent,
+                    txt: txt,
+                    border: border,
+                    isRed: isRed,
+                  ),
                 ],
               ),
             ),
@@ -192,14 +243,17 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
     );
   }
 
-  // ── Result header ─────────────────────────────────────────────────
-
-  Widget _buildResultHeader(bool isSmall) {
+  Widget _buildResultHeader({
+    required bool isSmall,
+    required Color accent,
+    required Color txt,
+    required Color border,
+  }) {
     final resultText = widget.isGameEnd
         ? (widget.isHumanWinner ? 'VICTOIRE ! 🎉' : 'DÉFAITE 😔')
-        : 'FIN DU TOUR';
+        : 'FIN DE MANCHE';
     final resultColor =
-        widget.isHumanWinner ? AppColors.gold : const Color(0xFFFF6B6B);
+        widget.isHumanWinner ? accent : const Color(0xFFE53935);
 
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -211,12 +265,7 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [
-            (widget.isGameEnd
-                    ? (widget.isHumanWinner
-                        ? AppColors.gold
-                        : const Color(0xFFFF6B6B))
-                    : AppColors.gold)
-                .withAlpha(15),
+            (widget.isGameEnd ? resultColor : accent).withAlpha(24),
             Colors.transparent,
           ],
           begin: Alignment.topCenter,
@@ -231,25 +280,22 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
               style: TextStyle(
                 fontSize: isSmall ? 13 : 15,
                 fontWeight: FontWeight.w900,
-                color: widget.isGameEnd ? resultColor : AppColors.gold,
-                letterSpacing: 1.5,
+                color: widget.isGameEnd ? resultColor : accent,
+                letterSpacing: 1.3,
               ),
             ),
           ),
-
-          // Countdown or close
           if (!widget.isGameEnd) ...[
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
-                color: Colors.white.withAlpha(10),
+                color: txt.withAlpha(18),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
                 '$_countdown',
                 style: TextStyle(
-                  color: Colors.white.withAlpha(100),
+                  color: txt.withAlpha(160),
                   fontSize: isSmall ? 11 : 13,
                   fontWeight: FontWeight.w600,
                 ),
@@ -260,18 +306,18 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
           GestureDetector(
             onTap: widget.onContinue ?? widget.onHome,
             child: Container(
-              width: isSmall ? 24 : 28,
-              height: isSmall ? 24 : 28,
+              width: isSmall ? 26 : 30,
+              height: isSmall ? 26 : 30,
               decoration: BoxDecoration(
-                color: Colors.white.withAlpha(10),
+                color: txt.withAlpha(16),
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: Colors.white.withAlpha(20),
-                ),
+                border: Border.all(color: border),
               ),
-              child: Icon(Icons.close,
-                  size: isSmall ? 13 : 15,
-                  color: Colors.white.withAlpha(130)),
+              child: Icon(
+                Icons.close,
+                size: isSmall ? 14 : 16,
+                color: txt.withAlpha(180),
+              ),
             ),
           ),
         ],
@@ -279,52 +325,55 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
     );
   }
 
-  // ── Main scores ───────────────────────────────────────────────────
+  Widget _buildMainScores({
+    required bool isSmall,
+    required Color accent,
+    required Color txt,
+    required Color muted,
+  }) {
+    final humanLeads = widget.humanPlayer.score >= widget.aiPlayer.score;
+    final aiLeads = widget.aiPlayer.score >= widget.humanPlayer.score;
 
-  Widget _buildMainScores(bool isSmall) {
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: isSmall ? 12 : 20,
-        vertical: isSmall ? 6 : 10,
+        vertical: isSmall ? 4 : 8,
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          // Human
           Expanded(
             child: _buildPlayerScore(
-              name: 'VOUS',
+              name: widget.humanPlayer.name.toUpperCase(),
               score: widget.humanPlayer.score,
-              isWinner: widget.isHumanWinner,
+              isHighlighted: widget.isGameEnd ? widget.isHumanWinner : humanLeads,
               isSmall: isSmall,
+              accent: accent,
+              txt: txt,
+              muted: muted,
             ),
           ),
-
-          // VS
           Padding(
             padding: EdgeInsets.symmetric(horizontal: isSmall ? 8 : 14),
-            child: Column(
-              children: [
-                Text(
-                  'VS',
-                  style: TextStyle(
-                    fontSize: isSmall ? 10 : 11,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white.withAlpha(50),
-                    letterSpacing: 2,
-                  ),
-                ),
-              ],
+            child: Text(
+              'VS',
+              style: TextStyle(
+                fontSize: isSmall ? 10 : 11,
+                fontWeight: FontWeight.w800,
+                color: muted,
+                letterSpacing: 2,
+              ),
             ),
           ),
-
-          // AI
           Expanded(
             child: _buildPlayerScore(
-              name: 'IA',
+              name: widget.aiPlayer.name.toUpperCase(),
               score: widget.aiPlayer.score,
-              isWinner: !widget.isHumanWinner,
+              isHighlighted: widget.isGameEnd ? !widget.isHumanWinner : aiLeads,
               isSmall: isSmall,
+              accent: accent,
+              txt: txt,
+              muted: muted,
             ),
           ),
         ],
@@ -335,8 +384,11 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
   Widget _buildPlayerScore({
     required String name,
     required int score,
-    required bool isWinner,
+    required bool isHighlighted,
     required bool isSmall,
+    required Color accent,
+    required Color txt,
+    required Color muted,
   }) {
     return Column(
       children: [
@@ -344,18 +396,24 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (isWinner)
-              Icon(Icons.emoji_events_rounded,
-                  size: isSmall ? 13 : 15, color: AppColors.gold),
-            if (isWinner) const SizedBox(width: 4),
-            Text(
-              name,
-              style: TextStyle(
-                fontSize: isSmall ? 10 : 11,
-                fontWeight: FontWeight.w800,
-                color:
-                    isWinner ? AppColors.gold : Colors.white.withAlpha(140),
-                letterSpacing: 1,
+            if (isHighlighted)
+              Icon(
+                Icons.emoji_events_rounded,
+                size: isSmall ? 13 : 15,
+                color: accent,
+              ),
+            if (isHighlighted) const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                name,
+                style: TextStyle(
+                  fontSize: isSmall ? 10.5 : 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: isHighlighted ? accent : muted,
+                  letterSpacing: 0.8,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ],
@@ -364,100 +422,88 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
         Text(
           '$score',
           style: TextStyle(
-            fontSize: isSmall ? 36 : 44,
+            fontSize: isSmall ? 34 : 42,
             fontWeight: FontWeight.w900,
-            color: isWinner ? AppColors.gold : Colors.white,
+            color: isHighlighted ? accent : txt,
             height: 1,
-            shadows: [
-              Shadow(
-                color: (isWinner ? AppColors.gold : Colors.white)
-                    .withAlpha(30),
-                blurRadius: 12,
-              ),
-            ],
           ),
         ),
       ],
     );
   }
 
-  // ── Score breakdown row ───────────────────────────────────────────
-
-  Widget _buildScoreRow(_ScoreItem item, bool isSmall) {
-    final humanWins = item.humanVal > item.aiVal;
-    final aiWins = item.aiVal > item.humanVal;
-    final isTie = item.humanVal == item.aiVal;
-
+  Widget _buildScoreRow({
+    required _ScoreItem item,
+    required bool isSmall,
+    required Color accent,
+    required Color txt,
+    required Color muted,
+  }) {
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: isSmall ? 3 : 4),
+      padding: EdgeInsets.symmetric(vertical: isSmall ? 2.5 : 3.5),
       child: Row(
         children: [
-          // Human value
           SizedBox(
-            width: isSmall ? 30 : 38,
+            width: isSmall ? 54 : 64,
             child: Text(
-              '${item.humanVal}',
+              item.humanDisplay,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: isSmall ? 14 : 16,
+                fontSize: isSmall ? 12.5 : 14,
                 fontWeight: FontWeight.w800,
-                color: humanWins
-                    ? AppColors.gold
-                    : isTie
-                        ? Colors.white.withAlpha(100)
-                        : Colors.white.withAlpha(150),
+                color: item.humanWins ? accent : muted,
               ),
             ),
           ),
-
-          // Human indicator
-          if (humanWins)
-            Icon(Icons.arrow_left_rounded,
-                size: isSmall ? 16 : 18, color: AppColors.goldOpacity(0.5))
+          if (item.humanWins)
+            Icon(
+              Icons.arrow_left_rounded,
+              size: isSmall ? 16 : 18,
+              color: accent.withAlpha(180),
+            )
           else
             SizedBox(width: isSmall ? 16 : 18),
-
-          // Label
           Expanded(
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(item.icon,
-                    style: TextStyle(fontSize: isSmall ? 12 : 14)),
-                const SizedBox(width: 6),
                 Text(
-                  item.label,
-                  style: TextStyle(
-                    fontSize: isSmall ? 10 : 12,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white.withAlpha(100),
+                  item.icon,
+                  style: TextStyle(fontSize: isSmall ? 12 : 14),
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    item.label,
+                    style: TextStyle(
+                      fontSize: isSmall ? 10.5 : 12,
+                      fontWeight: FontWeight.w600,
+                      color: txt.withAlpha(185),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ],
             ),
           ),
-
-          // AI indicator
-          if (aiWins)
-            Icon(Icons.arrow_right_rounded,
-                size: isSmall ? 16 : 18, color: AppColors.goldOpacity(0.5))
+          if (item.aiWins)
+            Icon(
+              Icons.arrow_right_rounded,
+              size: isSmall ? 16 : 18,
+              color: accent.withAlpha(180),
+            )
           else
             SizedBox(width: isSmall ? 16 : 18),
-
-          // AI value
           SizedBox(
-            width: isSmall ? 30 : 38,
+            width: isSmall ? 54 : 64,
             child: Text(
-              '${item.aiVal}',
+              item.aiDisplay,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: isSmall ? 14 : 16,
+                fontSize: isSmall ? 12.5 : 14,
                 fontWeight: FontWeight.w800,
-                color: aiWins
-                    ? AppColors.gold
-                    : isTie
-                        ? Colors.white.withAlpha(100)
-                        : Colors.white.withAlpha(150),
+                color: item.aiWins ? accent : muted,
               ),
             ),
           ),
@@ -466,13 +512,18 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
     );
   }
 
-  // ── Actions ───────────────────────────────────────────────────────
-
-  Widget _buildActions(bool isSmall) {
+  Widget _buildActions({
+    required bool isSmall,
+    required Color accent,
+    required Color txt,
+    required Color border,
+    required bool isRed,
+  }) {
+    final onPrimary = isRed ? const Color(0xFF1A0A12) : Colors.white;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         isSmall ? 12 : 20,
-        0,
+        2,
         isSmall ? 12 : 20,
         isSmall ? 8 : 14,
       ),
@@ -486,6 +537,10 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
                     onTap: widget.onPlayAgain,
                     isPrimary: true,
                     isSmall: isSmall,
+                    accent: accent,
+                    onPrimary: onPrimary,
+                    txt: txt,
+                    border: border,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -496,6 +551,10 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
                     onTap: widget.onHome,
                     isPrimary: false,
                     isSmall: isSmall,
+                    accent: accent,
+                    onPrimary: onPrimary,
+                    txt: txt,
+                    border: border,
                   ),
                 ),
               ],
@@ -508,6 +567,10 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
                 onTap: widget.onContinue,
                 isPrimary: true,
                 isSmall: isSmall,
+                accent: accent,
+                onPrimary: onPrimary,
+                txt: txt,
+                border: border,
               ),
             ),
     );
@@ -519,49 +582,39 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
     required VoidCallback? onTap,
     required bool isPrimary,
     required bool isSmall,
+    required Color accent,
+    required Color onPrimary,
+    required Color txt,
+    required Color border,
   }) {
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
-        splashColor: AppColors.goldOpacity(0.2),
         child: Container(
-          padding: EdgeInsets.symmetric(
-            vertical: isSmall ? 8 : 10,
-          ),
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: EdgeInsets.symmetric(vertical: isSmall ? 8 : 10),
           decoration: BoxDecoration(
-            color: isPrimary ? AppColors.gold : Colors.white.withAlpha(10),
+            color: isPrimary ? accent : txt.withAlpha(14),
             borderRadius: BorderRadius.circular(12),
-            border: isPrimary
-                ? null
-                : Border.all(color: Colors.white.withAlpha(20)),
-            boxShadow: isPrimary
-                ? [
-                    BoxShadow(
-                      color: AppColors.goldOpacity(0.3),
-                      blurRadius: 10,
-                    ),
-                  ]
-                : null,
+            border: isPrimary ? null : Border.all(color: border),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon,
-                  size: isSmall ? 14 : 16,
-                  color: isPrimary
-                      ? const Color(0xFF1A1A2E)
-                      : Colors.white.withAlpha(180)),
+              Icon(
+                icon,
+                size: isSmall ? 15 : 17,
+                color: isPrimary ? onPrimary : txt,
+              ),
               const SizedBox(width: 6),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: isSmall ? 11 : 13,
+                  fontSize: isSmall ? 12 : 13,
                   fontWeight: FontWeight.w800,
-                  color: isPrimary
-                      ? const Color(0xFF1A1A2E)
-                      : Colors.white.withAlpha(180),
+                  color: isPrimary ? onPrimary : txt,
                 ),
               ),
             ],
@@ -572,18 +625,20 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
   }
 }
 
-// ── Data class ──────────────────────────────────────────────────────
-
 class _ScoreItem {
   final String icon;
   final String label;
-  final int humanVal;
-  final int aiVal;
+  final String humanDisplay;
+  final String aiDisplay;
+  final bool humanWins;
+  final bool aiWins;
 
   const _ScoreItem({
     required this.icon,
     required this.label,
-    required this.humanVal,
-    required this.aiVal,
+    required this.humanDisplay,
+    required this.aiDisplay,
+    required this.humanWins,
+    required this.aiWins,
   });
 }

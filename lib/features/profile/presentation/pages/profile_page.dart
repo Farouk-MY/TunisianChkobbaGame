@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/theme/theme_provider.dart';
+import '../../../../core/services/audio_service.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/profile_service.dart';
 
@@ -520,6 +521,8 @@ class _ProfilePageState extends State<ProfilePage>
 
   Widget _buildGenderCard(ThemeProvider theme, ProfileService profile) {
     final auth = context.watch<AuthService>();
+    final audio = AudioService();
+    final selectedGender = auth.userId != null ? profile.gender : audio.voiceGender;
     return _buildCard(
       theme,
       child: Column(
@@ -547,7 +550,7 @@ class _ProfilePageState extends State<ProfilePage>
                           fontSize: 11,
                           color: theme.secondaryTextColor)),
                   const SizedBox(height: 2),
-                  Text('Choisissez la voix de l\'annonceur',
+                  Text('Voix Chkobba & El Haya',
                       style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -565,10 +568,14 @@ class _ProfilePageState extends State<ProfilePage>
                   label: 'Masculin',
                   icon: '♂',
                   color: AppColors.blueSection,
-                  selected: profile.gender == 'male',
+                  selected: selectedGender == 'male',
                   onTap: () {
+                    audio.setVoiceGender('male');
+                    audio.playVoicePreview(genderOverride: 'male');
                     if (auth.userId != null) {
                       profile.updateGender(auth.userId!, 'male');
+                    } else {
+                      setState(() {});
                     }
                   },
                 ),
@@ -580,10 +587,14 @@ class _ProfilePageState extends State<ProfilePage>
                   label: 'Féminin',
                   icon: '♀',
                   color: AppColors.purpleSection,
-                  selected: profile.gender == 'female',
+                  selected: selectedGender == 'female',
                   onTap: () {
+                    audio.setVoiceGender('female');
+                    audio.playVoicePreview(genderOverride: 'female');
                     if (auth.userId != null) {
                       profile.updateGender(auth.userId!, 'female');
+                    } else {
+                      setState(() {});
                     }
                   },
                 ),

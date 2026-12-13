@@ -1,0 +1,94 @@
+{
+  "schema_version": "chkobba_feature_v1",
+  "feature_dim": 160,
+  "dtype": "float32",
+  "suits_order": ["hearts", "diamonds", "clubs", "spades"],
+  "ranks_order": [1, 2, 3, 4, 5, 6, 7, 11, 12, 13],
+  "card_values_by_rank": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "11": 9,
+    "12": 8,
+    "13": 10
+  },
+  "hidden_information_guarantee": "Never reads deck card identities or opponent hand card identities. Uses only own hand, face-up table cards, publicly captured piles, remaining deck count, and opponent hand card-back count.",
+  "blocks": [
+    {
+      "name": "controlled_hand_multihot",
+      "start": 0,
+      "length": 40,
+      "description": "Binary 1.0/0.0 per canonical card index (suit_index * 10 + rank_index) in controlled player hand."
+    },
+    {
+      "name": "table_cards_multihot",
+      "start": 40,
+      "length": 40,
+      "description": "Binary 1.0/0.0 per canonical card index currently visible on table."
+    },
+    {
+      "name": "publicly_captured_multihot",
+      "start": 80,
+      "length": 40,
+      "description": "Binary 1.0/0.0 per canonical card index publicly captured by any player in the current round."
+    },
+    {
+      "name": "observable_context",
+      "start": 120,
+      "length": 20,
+      "fields": [
+        {"index": 120, "name": "my_hand_size_norm", "formula": "my_hand.length / 3.0"},
+        {"index": 121, "name": "next_opp_hand_size_norm", "formula": "next_opp.hand.length / 3.0"},
+        {"index": 122, "name": "table_size_norm", "formula": "min(table.length, 12) / 12.0"},
+        {"index": 123, "name": "deck_size_norm", "formula": "min(deck.length, 30) / 30.0"},
+        {"index": 124, "name": "is_deck_empty", "formula": "deck.isEmpty ? 1.0 : 0.0"},
+        {"index": 125, "name": "is_final_move", "formula": "isFinalMoveForCurrentPlay ? 1.0 : 0.0"},
+        {"index": 126, "name": "my_captured_norm", "formula": "my_captured.length / 40.0"},
+        {"index": 127, "name": "opp_max_captured_norm", "formula": "max_opp_captured / 40.0"},
+        {"index": 128, "name": "my_diamonds_norm", "formula": "my_diamonds / 10.0"},
+        {"index": 129, "name": "opp_max_diamonds_norm", "formula": "max_opp_diamonds / 10.0"},
+        {"index": 130, "name": "my_sevens_norm", "formula": "my_sevens / 4.0"},
+        {"index": 131, "name": "opp_max_sevens_norm", "formula": "max_opp_sevens / 4.0"},
+        {"index": 132, "name": "my_sixes_norm", "formula": "my_sixes / 4.0"},
+        {"index": 133, "name": "opp_max_sixes_norm", "formula": "max_opp_sixes / 4.0"},
+        {"index": 134, "name": "seven_diamonds_owner", "formula": "1.0 if self, -1.0 if opp, 0.0 otherwise"},
+        {"index": 135, "name": "my_chkobbas_norm", "formula": "min(my_chkobbas, 5) / 5.0"},
+        {"index": 136, "name": "opp_max_chkobbas_norm", "formula": "min(max_opp_chkobbas, 5) / 5.0"},
+        {"index": 137, "name": "score_lead_norm", "formula": "clamp((my_score - max_opp_score) / 21.0, -1.0, 1.0)"},
+        {"index": 138, "name": "score_remaining_norm", "formula": "clamp((target_score - max(my_score, max_opp_score)) / 31.0, 0.0, 1.0)"},
+        {"index": 139, "name": "table_sum_norm", "formula": "min(table_sum, 30) / 30.0"}
+      ]
+    },
+    {
+      "name": "candidate_action_features",
+      "start": 140,
+      "length": 20,
+      "fields": [
+        {"index": 140, "name": "played_value_norm", "formula": "played.value / 10.0"},
+        {"index": 141, "name": "played_is_diamond", "formula": "played.isDiamond ? 1.0 : 0.0"},
+        {"index": 142, "name": "played_is_seven", "formula": "played.isSeven ? 1.0 : 0.0"},
+        {"index": 143, "name": "played_is_six", "formula": "played.isSix ? 1.0 : 0.0"},
+        {"index": 144, "name": "played_is_seven_diamonds", "formula": "played.isSevenOfDiamonds ? 1.0 : 0.0"},
+        {"index": 145, "name": "played_value_seen_fraction", "formula": "seen_count(played.value) / 4.0"},
+        {"index": 146, "name": "is_capture", "formula": "captured.isNotEmpty ? 1.0 : 0.0"},
+        {"index": 147, "name": "is_single_capture", "formula": "captured.length == 1 ? 1.0 : 0.0"},
+        {"index": 148, "name": "is_sum_capture", "formula": "captured.length >= 2 ? 1.0 : 0.0"},
+        {"index": 149, "name": "is_chkobba", "formula": "(is_capture && captured.length == table.length && !is_final_move) ? 1.0 : 0.0"},
+        {"index": 150, "name": "gained_cards_norm", "formula": "min(gained.length, 10) / 10.0"},
+        {"index": 151, "name": "gained_diamonds_norm", "formula": "min(gained_diamonds, 6) / 6.0"},
+        {"index": 152, "name": "gained_sevens_norm", "formula": "gained_sevens / 4.0"},
+        {"index": 153, "name": "gained_sixes_norm", "formula": "gained_sixes / 4.0"},
+        {"index": 154, "name": "gained_seven_diamonds", "formula": "gained_has_7d ? 1.0 : 0.0"},
+        {"index": 155, "name": "post_table_size_norm", "formula": "min(post_table.length, 12) / 12.0"},
+        {"index": 156, "name": "post_table_sum_le_10", "formula": "(post_table.isNotEmpty && 1 <= post_table_sum <= 10) ? 1.0 : 0.0"},
+        {"index": 157, "name": "post_table_sum_norm", "formula": "min(post_table_sum, 30) / 30.0"},
+        {"index": 158, "name": "post_table_sweep_risk", "formula": "(post_table.isNotEmpty && 1 <= post_table_sum <= 10 && next_opp_hand_size > 0 && unseen_total > 0) ? (unseen_of_value(post_table_sum) / unseen_total) : 0.0"},
+        {"index": 159, "name": "takes_category_lead_score", "formula": "(carta_lead_flip + dinari_lead_flip + bermila_lead_flip) / 3.0"}
+      ]
+    }
+  ]
+}

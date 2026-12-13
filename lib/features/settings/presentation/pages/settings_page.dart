@@ -25,6 +25,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _vibrationEnabled = true;
   double _musicVolume = 0.55;
   double _sfxVolume = 0.80;
+  String _voiceGender = 'male';
   bool _timerEnabled = true;
   int _timerDuration = 60;
   String _defaultDifficulty = GameConstants.aiMedium;
@@ -37,13 +38,26 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _loadAudioSettings() async {
     await _audioService.initialize();
+    if (!mounted) return;
     setState(() {
       _soundEnabled = _audioService.isSoundEnabled;
       _musicEnabled = _audioService.isMusicEnabled;
       _vibrationEnabled = _audioService.isVibrationEnabled;
       _musicVolume = _audioService.musicVolume;
       _sfxVolume = _audioService.sfxVolume;
+      _voiceGender = _audioService.voiceGender;
     });
+  }
+
+  void _selectVoiceGender(String gender) {
+    setState(() => _voiceGender = gender);
+    _audioService.setVoiceGender(gender);
+    _audioService.playVoicePreview(genderOverride: gender);
+    final auth = context.read<AuthService>();
+    final profile = context.read<ProfileService>();
+    if (auth.userId != null) {
+      profile.updateGender(auth.userId!, gender);
+    }
   }
 
   @override
@@ -63,140 +77,182 @@ class _SettingsPageState extends State<SettingsPage> {
                 children: [
                   _buildHeader(themeProvider),
                   Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // ── Appearance ──
-                          _buildSection(
-                            'Apparence',
-                            Icons.palette,
-                            [_buildThemeToggle(themeProvider)],
-                            themeProvider,
-                          ),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final audioSection = _buildSection(
+                          'Audio & Voix',
+                          Icons.volume_up,
+                          [
+                            _buildSwitchTile(
+                              'Musique de fond',
+                              'Ambiance musicale',
+                              Icons.library_music,
+                              _musicEnabled,
+                              (val) {
+                                setState(() => _musicEnabled = val);
+                                _audioService.setMusicEnabled(val);
+                              },
+                              themeProvider,
+                            ),
+                            _buildVolumeSlider(
+                              'Volume musique',
+                              Icons.music_note,
+                              _musicVolume,
+                              (val) {
+                                setState(() {
+                                  _musicVolume = val;
+                                  if (val > 0 && !_musicEnabled) {
+                                    _musicEnabled = true;
+                                    _audioService.setMusicEnabled(true);
+                                  }
+                                });
+                                _audioService.setMusicVolume(val);
+                              },
+                              themeProvider,
+                              accent,
+                            ),
+                            _buildSwitchTile(
+                              'Effets sonores',
+                              'Sons des cartes et actions',
+                              Icons.surround_sound,
+                              _soundEnabled,
+                              (val) {
+                                setState(() => _soundEnabled = val);
+                                _audioService.setSoundEnabled(val);
+                              },
+                              themeProvider,
+                            ),
+                            _buildVolumeSlider(
+                              'Volume effets',
+                              Icons.graphic_eq,
+                              _sfxVolume,
+                              (val) {
+                                setState(() => _sfxVolume = val);
+                                _audioService.setSfxVolume(val);
+                              },
+                              themeProvider,
+                              accent,
+                            ),
+                            _buildVoiceGenderSelector(themeProvider, accent),
+                            _buildSwitchTile(
+                              'Vibrations',
+                              'Retour haptique sur les actions',
+                              Icons.vibration,
+                              _vibrationEnabled,
+                              (val) {
+                                setState(() => _vibrationEnabled = val);
+                                _audioService.setVibrationEnabled(val);
+                              },
+                              themeProvider,
+                            ),
+                          ],
+                          themeProvider,
+                        );
 
-                          const SizedBox(height: 24),
+                        final appearanceSection = _buildSection(
+                          'Apparence',
+                          Icons.palette,
+                          [_buildThemeToggle(themeProvider)],
+                          themeProvider,
+                        );
 
-                          // ── Compte (shown only when authenticated) ──
-                          _buildAccountSection(themeProvider),
+                        final accountSection = _buildAccountSection(themeProvider);
 
-                          const SizedBox(height: 24),
+                        final gameSection = _buildSection(
+                          'Jeu',
+                          Icons.games,
+                          [
+                            _buildSwitchTile(
+                              'Timer par tour',
+                              'Limite de temps pour chaque tour',
+                              Icons.timer,
+                              _timerEnabled,
+                              (val) => setState(() => _timerEnabled = val),
+                              themeProvider,
+                            ),
+                            if (_timerEnabled)
+                              _buildTimerSlider(themeProvider),
+                            _buildDifficultySelector(themeProvider),
+                          ],
+                          themeProvider,
+                        );
 
-                          // ── Audio ──
-                          _buildSection(
-                            'Audio',
-                            Icons.volume_up,
-                            [
-                              _buildSwitchTile(
-                                'Musique de fond',
-                                'Ambiance musicale',
-                                Icons.library_music,
-                                _musicEnabled,
-                                (val) {
-                                  setState(() => _musicEnabled = val);
-                                  _audioService.setMusicEnabled(val);
-                                },
-                                themeProvider,
-                              ),
-                              if (_musicEnabled)
-                                _buildVolumeSlider(
-                                  'Volume musique',
-                                  Icons.music_note,
-                                  _musicVolume,
-                                  (val) {
-                                    setState(() => _musicVolume = val);
-                                    _audioService.setMusicVolume(val);
-                                  },
-                                  themeProvider,
-                                  accent,
+                        final dataSection = _buildSection(
+                          'Données',
+                          Icons.storage,
+                          [
+                            _buildResetStatsButton(themeProvider),
+                          ],
+                          themeProvider,
+                        );
+
+                        final aboutSection = _buildSection(
+                          'À propos',
+                          Icons.info_outline,
+                          [
+                            _buildInfoTile('Version', '1.0.0', Icons.code, themeProvider),
+                            _buildInfoTile('Développeur', 'Chkobba Team', Icons.person, themeProvider),
+                          ],
+                          themeProvider,
+                        );
+
+                        final twoColumns = constraints.maxWidth >= 580;
+                        if (twoColumns) {
+                          return SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      audioSection,
+                                      const SizedBox(height: 18),
+                                      appearanceSection,
+                                    ],
+                                  ),
                                 ),
-                              _buildSwitchTile(
-                                'Effets sonores',
-                                'Sons des cartes et actions',
-                                Icons.surround_sound,
-                                _soundEnabled,
-                                (val) {
-                                  setState(() => _soundEnabled = val);
-                                  _audioService.setSoundEnabled(val);
-                                },
-                                themeProvider,
-                              ),
-                              if (_soundEnabled)
-                                _buildVolumeSlider(
-                                  'Volume effets',
-                                  Icons.graphic_eq,
-                                  _sfxVolume,
-                                  (val) {
-                                    setState(() => _sfxVolume = val);
-                                    _audioService.setSfxVolume(val);
-                                  },
-                                  themeProvider,
-                                  accent,
+                                const SizedBox(width: 18),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      accountSection,
+                                      const SizedBox(height: 18),
+                                      gameSection,
+                                      const SizedBox(height: 18),
+                                      dataSection,
+                                      const SizedBox(height: 18),
+                                      aboutSection,
+                                    ],
+                                  ),
                                 ),
-                              _buildSwitchTile(
-                                'Vibrations',
-                                'Retour haptique sur les actions',
-                                Icons.vibration,
-                                _vibrationEnabled,
-                                (val) {
-                                  setState(() => _vibrationEnabled = val);
-                                  _audioService.setVibrationEnabled(val);
-                                },
-                                themeProvider,
-                              ),
+                              ],
+                            ),
+                          );
+                        }
+
+                        return SingleChildScrollView(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              audioSection,
+                              const SizedBox(height: 20),
+                              appearanceSection,
+                              const SizedBox(height: 20),
+                              accountSection,
+                              const SizedBox(height: 20),
+                              gameSection,
+                              const SizedBox(height: 20),
+                              dataSection,
+                              const SizedBox(height: 20),
+                              aboutSection,
                             ],
-                            themeProvider,
                           ),
-
-                          const SizedBox(height: 24),
-
-                          // ── Game ──
-                          _buildSection(
-                            'Jeu',
-                            Icons.games,
-                            [
-                              _buildSwitchTile(
-                                'Timer par tour',
-                                'Limite de temps pour chaque tour',
-                                Icons.timer,
-                                _timerEnabled,
-                                (val) => setState(() => _timerEnabled = val),
-                                themeProvider,
-                              ),
-                              if (_timerEnabled)
-                                _buildTimerSlider(themeProvider),
-                              _buildDifficultySelector(themeProvider),
-                            ],
-                            themeProvider,
-                          ),
-
-                          const SizedBox(height: 24),
-
-                          // ── Data ──
-                          _buildSection(
-                            'Données',
-                            Icons.storage,
-                            [
-                              _buildResetStatsButton(themeProvider),
-                            ],
-                            themeProvider,
-                          ),
-
-                          const SizedBox(height: 24),
-
-                          // ── About ──
-                          _buildSection(
-                            'À propos',
-                            Icons.info_outline,
-                            [
-                              _buildInfoTile('Version', '1.0.0', Icons.code, themeProvider),
-                              _buildInfoTile('Développeur', 'Chkobba Team', Icons.person, themeProvider),
-                            ],
-                            themeProvider,
-                          ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -451,48 +507,156 @@ class _SettingsPageState extends State<SettingsPage> {
     final percent = (value * 100).round();
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Row(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            icon,
-            size: 20,
-            color: isRed ? Colors.white38 : AppColors.grey500,
+          Row(
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: isRed ? Colors.white60 : AppColors.grey600,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: themeProvider.secondaryTextColor,
+                  ),
+                ),
+              ),
+              Text(
+                '$percent%',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: accent,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 4,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-                activeTrackColor: accent,
-                inactiveTrackColor: isRed ? Colors.white12 : AppColors.grey200,
-                thumbColor: accent,
-                overlayColor: accent.withAlpha(40),
-              ),
-              child: Slider(
-                value: value,
-                min: 0.0,
-                max: 1.0,
-                onChanged: onChanged,
-              ),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 4,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+              activeTrackColor: accent,
+              inactiveTrackColor: isRed ? Colors.white12 : AppColors.grey200,
+              thumbColor: accent,
+              overlayColor: accent.withAlpha(40),
             ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 38,
-            child: Text(
-              '$percent%',
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: isRed ? Colors.white54 : AppColors.grey600,
-              ),
+            child: Slider(
+              key: ValueKey('slider_$label'),
+              value: value,
+              min: 0.0,
+              max: 1.0,
+              onChanged: onChanged,
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildVoiceGenderSelector(ThemeProvider themeProvider, Color accent) {
+    final isRed = themeProvider.isRedTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.record_voice_over, size: 17, color: accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Voix Chkobba & El Haya',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: themeProvider.textColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _voiceChip(
+                  key: const ValueKey('voice_male_chip'),
+                  label: '♂ Homme',
+                  selected: _voiceGender == 'male',
+                  isRed: isRed,
+                  accent: accent,
+                  txt: themeProvider.textColor,
+                  onTap: () => _selectVoiceGender('male'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _voiceChip(
+                  key: const ValueKey('voice_female_chip'),
+                  label: '♀ Femme',
+                  selected: _voiceGender == 'female',
+                  isRed: isRed,
+                  accent: accent,
+                  txt: themeProvider.textColor,
+                  onTap: () => _selectVoiceGender('female'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _voiceChip({
+    required Key key,
+    required String label,
+    required bool selected,
+    required bool isRed,
+    required Color accent,
+    required Color txt,
+    required VoidCallback onTap,
+  }) {
+    final onAcc = isRed ? AppColors.darkRed : Colors.white;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 40),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected
+                ? accent
+                : (isRed ? Colors.white.withAlpha(18) : AppColors.grey100),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected
+                  ? accent
+                  : (isRed ? Colors.white.withAlpha(42) : AppColors.grey300),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: selected ? onAcc : txt,
+            ),
+          ),
+        ),
       ),
     );
   }

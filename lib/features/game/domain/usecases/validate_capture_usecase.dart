@@ -2,17 +2,22 @@
 
 import '../entities/card.dart';
 import '../entities/capture.dart';
-import '../../../../core/constants/game_constants.dart';
 
 class ValidateCaptureUseCase {
-  /// Find all possible captures for a given card
+  /// Find all legal captures for a given card
   CaptureOptions findPossibleCaptures({
     required Card playedCard,
     required List<Card> tableCards,
     required bool isFinalMove,
   }) {
-    final singleMatches = _findSingleMatches(playedCard, tableCards);
-    final sumCombinations = _findSumCombinations(playedCard, tableCards);
+    final singleMatches = CaptureValidator.findSingleMatches(
+      playedCard,
+      tableCards,
+    );
+    final sumCombinations = CaptureValidator.findLegalSumCombinations(
+      playedCard,
+      tableCards,
+    );
 
     return CaptureOptions(
       playedCard: playedCard,
@@ -23,14 +28,26 @@ class ValidateCaptureUseCase {
     );
   }
 
-  /// Create a capture based on player selection
+  /// Create a validated capture based on player selection
   Capture createCapture({
     required Card playedCard,
     required List<Card> selectedCards,
     required List<Card> tableCards,
     required String playerId,
     required bool isFinalMove,
+    List<Card>? playerHand,
   }) {
+    final isValid = isValidCapture(
+      playedCard: playedCard,
+      selectedCards: selectedCards,
+      tableCards: tableCards,
+      playerHand: playerHand,
+    );
+
+    if (!isValid) {
+      throw StateError('Invalid capture selection for ${playedCard.getShortName()}');
+    }
+
     if (selectedCards.isEmpty) {
       return Capture.noCapture(
         playedCard: playedCard,
@@ -38,12 +55,12 @@ class ValidateCaptureUseCase {
       );
     }
 
-    // Check if Chkobba
-    final isChkobba = !isFinalMove &&
-        selectedCards.length == tableCards.length &&
-        tableCards.isNotEmpty;
+    final isChkobba = CaptureValidator.isChkobba(
+      selectedCards,
+      tableCards,
+      isFinalMove,
+    );
 
-    // Determine capture type
     if (selectedCards.length == 1) {
       return Capture.single(
         playedCard: playedCard,
@@ -51,102 +68,40 @@ class ValidateCaptureUseCase {
         playerId: playerId,
         isChkobba: isChkobba,
       );
-    } else {
-      return Capture.sum(
-        playedCard: playedCard,
-        capturedCards: selectedCards,
-        playerId: playerId,
-        isChkobba: isChkobba,
-      );
     }
+
+    return Capture.sum(
+      playedCard: playedCard,
+      capturedCards: List<Card>.from(selectedCards),
+      playerId: playerId,
+      isChkobba: isChkobba,
+    );
   }
 
-  /// Validate if a capture is legal
+  /// Validate if a capture is legal according to Chkobba rules
   bool isValidCapture({
     required Card playedCard,
     required List<Card> selectedCards,
     required List<Card> tableCards,
+    List<Card>? playerHand,
   }) {
-    if (selectedCards.isEmpty) return true; // No capture is valid
-
-    // Check all selected cards are on table
-    for (final card in selectedCards) {
-      if (!tableCards.contains(card)) return false;
-    }
-
-    // Single card match
-    if (selectedCards.length == 1) {
-      return playedCard.value == selectedCards.first.value;
-    }
-
-    // Sum match
-    final sum = selectedCards.fold<int>(0, (total, card) => total + card.value);
-    return playedCard.value == sum;
+    return CaptureValidator.isValidCaptureSelection(
+      playedCard: playedCard,
+      selectedCards: selectedCards,
+      tableCards: tableCards,
+      playerHand: playerHand,
+    );
   }
 
-  /// Get best capture automatically (for AI or auto-play)
+  /// Get best legal capture automatically (for AI or auto-play)
   List<Card> getBestCapture({
     required Card playedCard,
     required List<Card> tableCards,
   }) {
-    // Priority 1: Single match (game rules)
-    final singleMatches = _findSingleMatches(playedCard, tableCards);
-    if (singleMatches.isNotEmpty) {
-      return [singleMatches.first];
-    }
-
-    // Priority 2: Sum combination (prefer capturing more cards)
-    final sumCombinations = _findSumCombinations(playedCard, tableCards);
-    if (sumCombinations.isNotEmpty) {
-      sumCombinations.sort((a, b) => b.length.compareTo(a.length));
-      return sumCombinations.first;
-    }
-
-    return [];
-  }
-
-  List<Card> _findSingleMatches(Card playedCard, List<Card> tableCards) {
-    return tableCards.where((card) => card.value == playedCard.value).toList();
-  }
-
-  List<List<Card>> _findSumCombinations(Card playedCard, List<Card> tableCards) {
-    final combinations = <List<Card>>[];
-    final targetValue = playedCard.value;
-
-    _findCombinationsRecursive(
-      tableCards,
-      targetValue,
-      [],
-      0,
-      combinations,
+    return CaptureValidator.getBestCapture(
+      playedCard: playedCard,
+      tableCards: tableCards,
     );
-
-    return combinations;
-  }
-
-  void _findCombinationsRecursive(
-      List<Card> cards,
-      int target,
-      List<Card> current,
-      int startIndex,
-      List<List<Card>> results,
-      ) {
-    final currentSum = current.fold<int>(0, (sum, card) => sum + card.value);
-
-    if (currentSum == target && current.length > 1) {
-      results.add(List<Card>.from(current));
-      return;
-    }
-
-    if (currentSum >= target || startIndex >= cards.length) {
-      return;
-    }
-
-    for (int i = startIndex; i < cards.length; i++) {
-      current.add(cards[i]);
-      _findCombinationsRecursive(cards, target, current, i + 1, results);
-      current.removeLast();
-    }
   }
 }
 

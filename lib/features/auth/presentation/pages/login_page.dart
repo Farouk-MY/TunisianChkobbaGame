@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 import 'dart:math' as math;
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
-import '../../../../core/constants/app_dimensions.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/services/auth_service.dart';
 
@@ -89,14 +88,41 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
 
     try {
       final authService = Provider.of<AuthService>(context, listen: false);
-      
-      debugPrint('[LoginPage] Calling authService.signInWithGoogle()...');
       await authService.signInWithGoogle();
-      
-      debugPrint('[LoginPage] Auth success, navigating home.');
+
       if (mounted) {
         Navigator.pushReplacementNamed(context, '/home');
       }
+    } on GoogleAuthException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _loadingProvider = '';
+      });
+
+      if (e.type == GoogleAuthFailureType.cancelled) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Connexion Google annulée.'),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 2),
+            ),
+          );
+        return;
+      }
+
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(e.userMessage),
+            backgroundColor: Colors.redAccent,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+          ),
+        );
     } catch (e, stack) {
       debugPrint('[LoginPage] Auth error: $e');
       debugPrint(stack.toString());
@@ -105,13 +131,17 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           _isLoading = false;
           _loadingProvider = '';
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erreur de connexion: ${e.toString().split(']').last.trim()}'),
-            backgroundColor: Colors.redAccent,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'Erreur de connexion: ${e.toString().split(']').last.trim()}',
+              ),
+              backgroundColor: Colors.redAccent,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
       }
     }
   }
@@ -151,7 +181,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             ),
             child: Stack(
               children: [
-                _buildBackground(themeProvider),
+                RepaintBoundary(child: _buildBackground(themeProvider)),
                 SafeArea(
                   child: FadeTransition(
                     opacity: _fadeAnimation,
@@ -217,7 +247,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                           : AppColors.primaryRedOpacity(0.3),
                     ),
                   ),
-                  child: Center(
+                  child: const Center(
                     child: Text(
                       AppStrings.heartSymbol,
                       style: TextStyle(
@@ -237,28 +267,47 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   }
 
   Widget _buildContent(ThemeProvider themeProvider) {
-    return Center(
-      child: Row(
-        children: [
-          const Spacer(),
-
-          // Left side - Logo
-          Expanded(
-            flex: 2,
-            child: _buildLogo(themeProvider),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < 400;
+        final isNarrowWidth = constraints.maxWidth < 540;
+        return Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 20 : 32,
+              vertical: compact ? 12 : 20,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 880),
+              child: isNarrowWidth
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildLogo(themeProvider),
+                        const SizedBox(height: 24),
+                        _buildLoginCard(themeProvider, compact: compact),
+                      ],
+                    )
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: _buildLogo(themeProvider),
+                        ),
+                        SizedBox(width: compact ? 24 : 40),
+                        Expanded(
+                          flex: 3,
+                          child:
+                              _buildLoginCard(themeProvider, compact: compact),
+                        ),
+                      ],
+                    ),
+            ),
           ),
-
-          const SizedBox(width: 40),
-
-          // Right side - Login Card
-          Expanded(
-            flex: 3,
-            child: _buildLoginCard(themeProvider),
-          ),
-
-          const Spacer(),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -364,10 +413,13 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildLoginCard(ThemeProvider themeProvider) {
+  Widget _buildLoginCard(ThemeProvider themeProvider, {bool compact = false}) {
     return Container(
       constraints: const BoxConstraints(maxWidth: 420),
-      padding: const EdgeInsets.all(32),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 22 : 30,
+        vertical: compact ? 18 : 26,
+      ),
       decoration: BoxDecoration(
         color: themeProvider.isRedTheme
             ? AppColors.whiteOpacity(0.1)
@@ -395,15 +447,15 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             isGoogle: true,
           ),
 
-          const SizedBox(height: 20),
+          SizedBox(height: compact ? 14 : 20),
 
           _buildDivider(themeProvider),
 
-          const SizedBox(height: 16),
+          SizedBox(height: compact ? 12 : 16),
 
           _buildGuestButton(themeProvider),
 
-          const SizedBox(height: 20),
+          SizedBox(height: compact ? 12 : 18),
 
           _buildFooter(themeProvider),
         ],
@@ -412,23 +464,23 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   }
 
   Widget _buildSocialButton(String label, IconData icon, Color bgColor, ThemeProvider themeProvider, {bool isGoogle = false}) {
-    final isLoading = _isLoading && _loadingProvider == label;
+    final isLoadingThis = _isLoading && _loadingProvider == label;
 
     return SizedBox(
       width: double.infinity,
       height: 48,
       child: ElevatedButton.icon(
-        onPressed: isLoading ? null : () => _handleSocialLogin(label),
+        onPressed: _isLoading ? null : () => _handleSocialLogin(label),
         style: ElevatedButton.styleFrom(
           backgroundColor: bgColor,
           foregroundColor: isGoogle ? AppColors.grey900 : AppColors.white,
           elevation: isGoogle ? 0 : 2,
-          side: isGoogle ? BorderSide(color: AppColors.grey300) : null,
+          side: isGoogle ? const BorderSide(color: AppColors.grey300) : null,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
         ),
-        icon: isLoading
+        icon: isLoadingThis
             ? const SizedBox(
           width: 20,
           height: 20,
@@ -470,7 +522,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       width: double.infinity,
       height: 48,
       child: TextButton(
-        onPressed: _handleGuestLogin,
+        onPressed: _isLoading ? null : _handleGuestLogin,
         style: TextButton.styleFrom(
           foregroundColor: themeProvider.accentColor,
           shape: RoundedRectangleBorder(
@@ -505,7 +557,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
               decoration: TextDecoration.underline,
             ),
           ),
-          TextSpan(text: AppStrings.and),
+          const TextSpan(text: AppStrings.and),
           TextSpan(
             text: AppStrings.privacy,
             style: TextStyle(

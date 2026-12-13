@@ -1,0 +1,36 @@
+seed: 20260410
+
+dataset:
+  teacher_games: 1800
+  self_play_games: 600
+  teacher_determinizations: 6
+  train_game_ratio: 0.75
+  val_game_ratio: 0.125
+  test_game_ratio: 0.125
+  outcome_blend_weight: 0.35
+
+model:
+  schema_version: "chkobba_feature_v1"
+  input_dim: 160
+  hidden_layers: [96, 64, 32]
+  activation: "relu"
+  dropout: 0.08
+  l2_weight_decay: 0.0001
+  output_activation: "linear"
+
+training:
+  epochs: 40
+  batch_size: 256
+  learning_rate: 0.001
+  early_stopping_patience: 6
+  lr_reduce_patience: 3
+  loss: "huber"
+
+export:
+  bundled_asset_path: "../assets/models/chkobba_ai_v1.tflite"
+  representative_samples: 1024
+
+evaluation:
+  benchmark_matches_per_pair: 200
+  target_score: 21
+  hard_determinizations: 8

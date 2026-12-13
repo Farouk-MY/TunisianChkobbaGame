@@ -218,12 +218,13 @@ class Player extends Equatable {
     return copyWith(hand: []);
   }
 
-  /// Reset for new round (keep score but clear cards and chkobbas)
+  /// Reset for new round (keep score, clear cards/chkobbas, and clear turn flag)
   Player resetForNewRound() {
     return copyWith(
       hand: [],
       capturedCards: [],
       chkobbas: 0,
+      isCurrentTurn: false,
     );
   }
 

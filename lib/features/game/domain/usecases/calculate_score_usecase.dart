@@ -1,7 +1,6 @@
 // lib/features/game/domain/usecases/calculate_score_usecase.dart
 
 import '../entities/player.dart';
-import '../entities/card.dart';
 import '../../../../core/constants/game_constants.dart';
 
 class CalculateScoreUseCase {

@@ -1,5 +1,6 @@
 // lib/features/splash/presentation/pages/splash_page.dart
 
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'dart:io';
@@ -13,7 +14,12 @@ import '../../../../core/services/profile_service.dart';
 import 'dart:math' as math;
 
 class SplashPage extends StatefulWidget {
-  const SplashPage({super.key});
+  final bool enableNavigation;
+
+  const SplashPage({
+    super.key,
+    this.enableNavigation = true,
+  });
 
   @override
   State<SplashPage> createState() => _SplashPageState();
@@ -26,6 +32,8 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   late AnimationController _sparkleController;
 
   late Animation<double> _fadeAnimation;
+
+  Timer? _navTimer;
 
   String _loadingText = AppStrings.shufflingCards;
   int _currentMessageIndex = 0;
@@ -47,6 +55,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   void _initAudio() async {
     final audioService = AudioService();
     await audioService.initialize();
+    if (!mounted) return;
     audioService.startLobbyMusic();
   }
 
@@ -83,7 +92,11 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     _sparkleController.repeat();
 
     _progressController.addListener(_onProgressChanged);
-    _progressController.forward().then((_) => _navigateToLogin());
+    _progressController.forward().then((_) {
+      if (mounted && widget.enableNavigation) {
+        _navigateToLogin();
+      }
+    });
   }
 
   void _onProgressChanged() {
@@ -101,8 +114,9 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   }
 
   void _navigateToLogin() {
-    Future.delayed(const Duration(milliseconds: 500), () async {
-      if (!mounted) return;
+    _navTimer?.cancel();
+    _navTimer = Timer(const Duration(milliseconds: 500), () async {
+      if (!mounted || !widget.enableNavigation) return;
 
       // 1. Check if there is an active Supabase session (persisted between app launches)
       final session = SupabaseService.auth.currentSession;
@@ -136,6 +150,8 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _navTimer?.cancel();
+    _navTimer = null;
     _fadeController.dispose();
     _cardController.dispose();
     _progressController.dispose();
@@ -156,7 +172,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
             ),
             child: Stack(
               children: [
-                _buildBackground(themeProvider),
+                RepaintBoundary(child: _buildBackground(themeProvider)),
                 SafeArea(
                   child: FadeTransition(
                     opacity: _fadeAnimation,
@@ -206,23 +222,45 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   }
 
   Widget _buildContent(ThemeProvider themeProvider) {
-    return Center(
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Spacer(),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompactWidth = constraints.maxWidth < 540;
+        final isShort = constraints.maxHeight < 380;
 
-          // Cards Animation
-          _buildAnimatedCards(themeProvider),
+        if (isCompactWidth) {
+          return Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildAnimatedCards(themeProvider),
+                  const SizedBox(height: 24),
+                  _buildTextContent(themeProvider, centered: true),
+                ],
+              ),
+            ),
+          );
+        }
 
-          const SizedBox(width: 60),
-
-          // Text Content
-          _buildTextContent(themeProvider),
-
-          const Spacer(),
-        ],
-      ),
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildAnimatedCards(themeProvider),
+                  SizedBox(width: isShort ? 36 : 56),
+                  _buildTextContent(themeProvider, centered: false),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -287,10 +325,14 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildTextContent(ThemeProvider themeProvider) {
+  Widget _buildTextContent(
+    ThemeProvider themeProvider, {
+    bool centered = false,
+  }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment:
+          centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       children: [
         ShaderMask(
           shaderCallback: (bounds) => LinearGradient(
@@ -300,8 +342,9 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
           ).createShader(bounds),
           child: Text(
             AppStrings.appName,
+            textAlign: centered ? TextAlign.center : TextAlign.start,
             style: TextStyle(
-              fontSize: 56,
+              fontSize: centered ? 46 : 56,
               fontWeight: FontWeight.bold,
               color: AppColors.white,
               shadows: [
@@ -310,7 +353,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                   blurRadius: 8,
                   color: themeProvider.isRedTheme
                       ? Colors.black54
-                      : Colors.grey.withOpacity(0.5),
+                      : Colors.grey.withAlpha(128),
                 ),
               ],
             ),
@@ -321,6 +364,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
 
         Text(
           AppStrings.appSubtitle,
+          textAlign: centered ? TextAlign.center : TextAlign.start,
           style: TextStyle(
             fontSize: 16,
             color: themeProvider.isRedTheme
@@ -330,7 +374,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
           ),
         ),
 
-        const SizedBox(height: 40),
+        SizedBox(height: centered ? 28 : 40),
 
         _buildProgressBar(themeProvider),
 
@@ -341,6 +385,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
           child: Text(
             _loadingText,
             key: ValueKey(_loadingText),
+            textAlign: centered ? TextAlign.center : TextAlign.start,
             style: TextStyle(
               color: themeProvider.textColor,
               fontSize: 15,

@@ -15,8 +15,58 @@ enum GamePhase {
   gameEnd,     // Game has ended, showing final results
 }
 
+/// Policy controlling when Chkobba sweeps are disallowed at the end of a round.
+///
+/// Provisional Milestone 02A decision (pending owner confirmation):
+/// [finalCardOfRound] suppresses Chkobba only on the actual final card played
+/// in the round (`deck.isEmpty && totalCardsInHands == 1`), rather than across
+/// the entire final deal.
+enum FinalMoveRule {
+  finalCardOfRound,
+  entireFinalDeal,
+}
+
 /// Represents the complete state of a Chkobba game
 class GameState extends Equatable {
+  static const Object _unset = Object();
+
+  /// Provisional round-end Chkobba policy (see [FinalMoveRule]).
+  static const FinalMoveRule finalMoveRule = FinalMoveRule.finalCardOfRound;
+
+  /// Centralized policy determining which player acts first in a round.
+  ///
+  /// Provisional Milestone 02A decision: preserves index `0` in every round
+  /// without inventing an unconfirmed dealer-rotation rule.
+  static int resolveStartingPlayerIndex({
+    required List<Player> players,
+    required int roundNumber,
+  }) {
+    return 0;
+  }
+
+  /// Compute whether playing in this state falls under the round-end Chkobba ban.
+  static bool computeIsFinalMove({
+    required GamePhase phase,
+    required List<Card> deck,
+    required List<Player> players,
+    FinalMoveRule rule = finalMoveRule,
+  }) {
+    if (phase != GamePhase.playing || deck.isNotEmpty) {
+      return false;
+    }
+
+    switch (rule) {
+      case FinalMoveRule.finalCardOfRound:
+        final remainingInHands = players.fold<int>(
+          0,
+          (sum, player) => sum + player.hand.length,
+        );
+        return remainingInHands == 1;
+      case FinalMoveRule.entireFinalDeal:
+        return players.any((player) => player.hand.isNotEmpty);
+    }
+  }
+
   /// Unique game identifier
   final String gameId;
 
@@ -111,6 +161,11 @@ class GameState extends Equatable {
   /// Check if table is empty
   bool get isTableEmpty => tableCards.isEmpty;
 
+  /// Whether playing right now counts as the final move of the round.
+  bool get isFinalMoveForCurrentPlay =>
+      isFinalMove ||
+      computeIsFinalMove(phase: phase, deck: deck, players: players);
+
   /// Get the winning player (if game has ended)
   Player? get winner {
     if (winnerPlayerId == null) return null;
@@ -178,18 +233,24 @@ class GameState extends Equatable {
     // Create and shuffle deck
     final deck = Deck.createAndShuffle();
 
-    // Set first player as current
-    final updatedPlayers = List<Player>.from(players);
-    updatedPlayers[0] = updatedPlayers[0].setCurrentTurn(true);
+    // Set starting player via centralized round starter policy
+    final starterIndex = resolveStartingPlayerIndex(
+      players: players,
+      roundNumber: 1,
+    );
+    final updatedPlayers = [
+      for (int i = 0; i < players.length; i++)
+        players[i].setCurrentTurn(i == starterIndex),
+    ];
 
     return GameState(
       gameId: gameId,
       phase: GamePhase.setup,
       players: updatedPlayers,
-      currentPlayerIndex: 0,
-      tableCards: [],
+      currentPlayerIndex: starterIndex,
+      tableCards: const [],
       deck: deck,
-      captureHistory: [],
+      captureHistory: const [],
       targetScore: targetScore,
       roundNumber: 1,
       startTime: now,
@@ -201,6 +262,10 @@ class GameState extends Equatable {
 
   /// Deal initial cards (3 to each player, 4 to table)
   GameState dealInitialCards() {
+    if (phase != GamePhase.setup && phase != GamePhase.dealing) {
+      throw StateError('Cannot deal initial cards in phase: $phase');
+    }
+
     if (deck.length < (playerCount * GameConstants.cardsPerDeal +
         GameConstants.initialTableCards)) {
       throw StateError('Not enough cards in deck to deal');
@@ -225,12 +290,21 @@ class GameState extends Equatable {
       players: updatedPlayers,
       tableCards: newTableCards,
       deck: remainingDeck,
+      isFinalMove: computeIsFinalMove(
+        phase: GamePhase.playing,
+        deck: remainingDeck,
+        players: updatedPlayers,
+      ),
       lastActionTime: DateTime.now(),
     );
   }
 
   /// Deal next round of cards (3 to each player)
   GameState dealNextRound() {
+    if (phase != GamePhase.playing) {
+      throw StateError('Cannot deal next round in phase: $phase');
+    }
+
     if (deck.length < playerCount * GameConstants.cardsPerDeal) {
       throw StateError('Not enough cards in deck to deal');
     }
@@ -249,45 +323,76 @@ class GameState extends Equatable {
       phase: GamePhase.playing,
       players: updatedPlayers,
       deck: remainingDeck,
-      isFinalMove: remainingDeck.isEmpty, // Mark if this is the final deal
+      isFinalMove: computeIsFinalMove(
+        phase: GamePhase.playing,
+        deck: remainingDeck,
+        players: updatedPlayers,
+      ),
       lastActionTime: DateTime.now(),
     );
   }
 
   /// Play a card and execute capture
   GameState playCard(Card card, Capture capture) {
+    if (!isPlaying) {
+      throw StateError('Game is not in playing phase: $phase');
+    }
+
     // Validate that the card is in current player's hand
     if (!currentPlayer.hand.contains(card)) {
       throw StateError('Card not in player hand: $card');
     }
 
-    // Validate capture is legal
-    if (!capture.isValid()) {
+    if (capture.playedCard != card) {
+      throw StateError('Capture playedCard does not match played card: $card');
+    }
+
+    if (capture.playerId != currentPlayer.id) {
+      throw StateError('Capture playerId does not match current player');
+    }
+
+    // Validate capture against authoritative rules before any state mutation
+    if (!capture.isValid() ||
+        !CaptureValidator.isValidCaptureSelection(
+          playedCard: card,
+          selectedCards: capture.capturedCards,
+          tableCards: tableCards,
+          playerHand: currentPlayer.hand,
+        )) {
       throw StateError('Invalid capture: ${capture.getSummary()}');
+    }
+
+    final expectedChkobba = capture.isCaptureSuccessful &&
+        CaptureValidator.isChkobba(
+          capture.capturedCards,
+          tableCards,
+          isFinalMoveForCurrentPlay,
+        );
+    if (capture.isChkobba != expectedChkobba) {
+      throw StateError(
+        'Invalid Chkobba flag on capture: ${capture.getSummary()}',
+      );
+    }
+
+    // Update table cards (removing captured cards cleanly without side effects)
+    final updatedTableCards = List<Card>.from(tableCards);
+    if (capture.isCaptureSuccessful) {
+      for (final capturedCard in capture.capturedCards) {
+        if (!updatedTableCards.remove(capturedCard)) {
+          throw StateError('Captured card not found on table: $capturedCard');
+        }
+      }
+    } else {
+      updatedTableCards.add(card);
     }
 
     // Update current player
     var updatedPlayer = currentPlayer.removeCardFromHand(card);
-
-    // Update table cards
-    var updatedTableCards = List<Card>.from(tableCards);
-
     if (capture.isCaptureSuccessful) {
-      // Remove captured cards from table
-      for (final capturedCard in capture.capturedCards) {
-        updatedTableCards.remove(capturedCard);
-      }
-
-      // Add all cards to player's captured pile
       updatedPlayer = updatedPlayer.addCapturedCards(capture.allCards);
-
-      // Increment chkobba count if applicable
       if (capture.isChkobba) {
         updatedPlayer = updatedPlayer.incrementChkobba();
       }
-    } else {
-      // No capture - add played card to table
-      updatedTableCards.add(card);
     }
 
     // Update players list
@@ -307,6 +412,11 @@ class GameState extends Equatable {
       tableCards: updatedTableCards,
       captureHistory: updatedHistory,
       lastCapturerPlayerId: newLastCapturer,
+      isFinalMove: computeIsFinalMove(
+        phase: phase,
+        deck: deck,
+        players: updatedPlayers,
+      ),
       lastActionTime: DateTime.now(),
     );
   }
@@ -325,12 +435,21 @@ class GameState extends Equatable {
     return copyWith(
       players: updatedPlayers,
       currentPlayerIndex: nextIndex,
+      isFinalMove: computeIsFinalMove(
+        phase: phase,
+        deck: deck,
+        players: updatedPlayers,
+      ),
       lastActionTime: DateTime.now(),
     );
   }
 
   /// End the current round
   GameState endRound() {
+    if (!isPlaying) {
+      throw StateError('Cannot end round outside playing phase: $phase');
+    }
+
     // Give remaining table cards to last capturer
     var updatedPlayers = List<Player>.from(players);
 
@@ -347,7 +466,8 @@ class GameState extends Equatable {
     return copyWith(
       phase: GamePhase.roundEnd,
       players: updatedPlayers,
-      tableCards: [], // Clear table
+      tableCards: const [], // Clear table
+      isFinalMove: false,
       lastActionTime: DateTime.now(),
     );
   }
@@ -357,24 +477,34 @@ class GameState extends Equatable {
     // Create new shuffled deck
     final newDeck = Deck.createAndShuffle();
 
-    // Reset players for new round
-    final updatedPlayers = players
+    final nextRoundNumber = roundNumber + 1;
+    final starterIndex = resolveStartingPlayerIndex(
+      players: players,
+      roundNumber: nextRoundNumber,
+    );
+
+    // Reset players for new round (clears hands, captured cards, chkobbas, isCurrentTurn)
+    final resetPlayers = players
         .map((p) => p.resetForNewRound())
         .toList();
 
-    // Set first player as current
-    updatedPlayers[0] = updatedPlayers[0].setCurrentTurn(true);
+    // Set starting player via centralized round starter policy
+    final updatedPlayers = [
+      for (int i = 0; i < resetPlayers.length; i++)
+        resetPlayers[i].setCurrentTurn(i == starterIndex),
+    ];
 
     return copyWith(
       phase: GamePhase.dealing,
       players: updatedPlayers,
-      currentPlayerIndex: 0,
-      tableCards: [],
+      currentPlayerIndex: starterIndex,
+      tableCards: const [],
       deck: newDeck,
-      captureHistory: [],
+      captureHistory: const [],
       lastCapturerPlayerId: null,
-      roundNumber: roundNumber + 1,
+      roundNumber: nextRoundNumber,
       isFinalMove: false,
+      winnerPlayerId: null,
       lastActionTime: DateTime.now(),
     );
   }
@@ -384,13 +514,18 @@ class GameState extends Equatable {
     return copyWith(
       phase: GamePhase.gameEnd,
       winnerPlayerId: winnerPlayerId,
+      isFinalMove: false,
       lastActionTime: DateTime.now(),
     );
   }
 
   // ==================== UTILITY METHODS ====================
 
-  /// Create a copy with optional changes
+  /// Create a copy with optional changes.
+  ///
+  /// Nullable fields [lastCapturerPlayerId] and [winnerPlayerId] can be
+  /// explicitly cleared by passing `null` or setting [clearLastCapturer] /
+  /// [clearWinner].
   GameState copyWith({
     String? gameId,
     GamePhase? phase,
@@ -399,14 +534,27 @@ class GameState extends Equatable {
     List<Card>? tableCards,
     List<Card>? deck,
     List<Capture>? captureHistory,
-    String? lastCapturerPlayerId,
+    Object? lastCapturerPlayerId = _unset,
     int? targetScore,
     int? roundNumber,
     bool? isFinalMove,
-    String? winnerPlayerId,
+    Object? winnerPlayerId = _unset,
     DateTime? startTime,
     DateTime? lastActionTime,
+    bool clearLastCapturer = false,
+    bool clearWinner = false,
   }) {
+    final String? nextLastCapturer = clearLastCapturer
+        ? null
+        : (identical(lastCapturerPlayerId, _unset)
+            ? this.lastCapturerPlayerId
+            : lastCapturerPlayerId as String?);
+    final String? nextWinner = clearWinner
+        ? null
+        : (identical(winnerPlayerId, _unset)
+            ? this.winnerPlayerId
+            : winnerPlayerId as String?);
+
     return GameState(
       gameId: gameId ?? this.gameId,
       phase: phase ?? this.phase,
@@ -415,11 +563,11 @@ class GameState extends Equatable {
       tableCards: tableCards ?? this.tableCards,
       deck: deck ?? this.deck,
       captureHistory: captureHistory ?? this.captureHistory,
-      lastCapturerPlayerId: lastCapturerPlayerId ?? this.lastCapturerPlayerId,
+      lastCapturerPlayerId: nextLastCapturer,
       targetScore: targetScore ?? this.targetScore,
       roundNumber: roundNumber ?? this.roundNumber,
       isFinalMove: isFinalMove ?? this.isFinalMove,
-      winnerPlayerId: winnerPlayerId ?? this.winnerPlayerId,
+      winnerPlayerId: nextWinner,
       startTime: startTime ?? this.startTime,
       lastActionTime: lastActionTime ?? this.lastActionTime,
     );

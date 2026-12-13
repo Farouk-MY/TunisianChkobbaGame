@@ -1,7 +1,6 @@
 // lib/features/game/domain/usecases/play_card_usecase.dart
 
 import '../entities/card.dart';
-import '../entities/capture.dart';
 import '../entities/game_state.dart';
 import 'validate_capture_usecase.dart';
 import 'calculate_score_usecase.dart';
@@ -35,19 +34,21 @@ class PlayCardUseCase {
       playedCard: playedCard,
       selectedCards: selectedCards,
       tableCards: gameState.tableCards,
+      playerHand: gameState.currentPlayer.hand,
     );
 
     if (!isValid) {
       throw StateError('Invalid capture');
     }
 
-    // Create capture
+    // Create capture using accurate final-move state
     final capture = validateCaptureUseCase.createCapture(
       playedCard: playedCard,
       selectedCards: selectedCards,
       tableCards: gameState.tableCards,
       playerId: gameState.currentPlayer.id,
-      isFinalMove: gameState.isFinalMove,
+      isFinalMove: gameState.isFinalMoveForCurrentPlay,
+      playerHand: gameState.currentPlayer.hand,
     );
 
     // Execute capture and update game state

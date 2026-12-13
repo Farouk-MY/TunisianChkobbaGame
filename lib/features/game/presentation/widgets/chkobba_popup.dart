@@ -1,5 +1,6 @@
 // lib/features/game/presentation/widgets/chkobba_popup.dart
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
@@ -13,10 +14,22 @@ import 'package:flutter/material.dart';
 ///   ▸ Bold badge with shimmer sweep across the text
 ///   ▸ Subtle floating sparkles
 ///   ▸ Bounce + shake entrance animation
+/// Celebration mode for Chkobba sweep, El Haya (7♦) capture, or both.
+enum CelebrationType {
+  chkobba,
+  elHaya,
+  chkobbaAndElHaya,
+}
+
 class ChkobbaPopup extends StatefulWidget {
   final bool isAI;
+  final CelebrationType mode;
 
-  const ChkobbaPopup({super.key, this.isAI = false});
+  const ChkobbaPopup({
+    super.key,
+    this.isAI = false,
+    this.mode = CelebrationType.chkobba,
+  });
 
   @override
   State<ChkobbaPopup> createState() => _ChkobbaPopupState();
@@ -31,6 +44,7 @@ class _ChkobbaPopupState extends State<ChkobbaPopup>
 
   late Animation<double> _scaleAnim;
   late Animation<double> _shakeAnim;
+  Timer? _shimmerTimer;
 
   @override
   void initState() {
@@ -84,13 +98,15 @@ class _ChkobbaPopupState extends State<ChkobbaPopup>
     // Fire!
     _entranceCtrl.forward();
     _confettiCtrl.forward();
-    Future.delayed(const Duration(milliseconds: 400), () {
+    _shimmerTimer = Timer(const Duration(milliseconds: 400), () {
       if (mounted) _shimmerCtrl.repeat();
     });
   }
 
   @override
   void dispose() {
+    _shimmerTimer?.cancel();
+    _shimmerTimer = null;
     _entranceCtrl.dispose();
     _confettiCtrl.dispose();
     _shimmerCtrl.dispose();
@@ -103,36 +119,37 @@ class _ChkobbaPopupState extends State<ChkobbaPopup>
     final isAI = widget.isAI;
 
     return Center(
-      child: SizedBox(
-        width: 360,
-        height: 360,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            // ── Layer 1: Pulsing radial glow ────────────
-            AnimatedBuilder(
-              animation: _glowCtrl,
-              builder: (_, __) {
-                final pulse = 0.6 + _glowCtrl.value * 0.4;
-                return Container(
-                  width: 280 * pulse,
-                  height: 200 * pulse,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(100),
-                    boxShadow: [
-                      BoxShadow(
-                        color: (isAI
-                                ? const Color(0xFF7C6BC4)
-                                : const Color(0xFFFFB300))
-                            .withAlpha((60 + 40 * _glowCtrl.value).round()),
-                        blurRadius: 80,
-                        spreadRadius: 30,
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
+      child: RepaintBoundary(
+        child: SizedBox(
+          width: 360,
+          height: 360,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              // ── Layer 1: Pulsing radial glow ────────────
+              AnimatedBuilder(
+                animation: _glowCtrl,
+                builder: (_, __) {
+                  final pulse = 0.6 + _glowCtrl.value * 0.4;
+                  return Container(
+                    width: 240 * pulse,
+                    height: 170 * pulse,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(100),
+                      boxShadow: [
+                        BoxShadow(
+                          color: (isAI
+                                  ? const Color(0xFF7C6BC4)
+                                  : const Color(0xFFFFB300))
+                              .withAlpha((55 + 35 * _glowCtrl.value).round()),
+                          blurRadius: 28,
+                          spreadRadius: 12,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
 
             // ── Layer 2: Confetti particles ─────────────
             AnimatedBuilder(
@@ -146,30 +163,56 @@ class _ChkobbaPopupState extends State<ChkobbaPopup>
               ),
             ),
 
-            // ── Layer 3: Main badge ─────────────────────
-            AnimatedBuilder(
-              animation: _entranceCtrl,
-              builder: (_, __) => Transform.rotate(
-                angle: _shakeAnim.value,
-                child: Transform.scale(
-                  scale: _scaleAnim.value,
-                  child: _buildBadge(isAI),
+              // ── Layer 3: Main badge ─────────────────────
+              AnimatedBuilder(
+                animation: _entranceCtrl,
+                builder: (_, __) => Transform.rotate(
+                  angle: _shakeAnim.value,
+                  child: Transform.scale(
+                    scale: _scaleAnim.value,
+                    child: _buildBadge(isAI),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget _buildBadge(bool isAI) {
+    final isElHayaOnly = widget.mode == CelebrationType.elHaya;
+    final isBoth = widget.mode == CelebrationType.chkobbaAndElHaya;
+
     final primaryColor = isAI
         ? const Color(0xFF6C5BAE)
-        : const Color(0xFFD4A017);
+        : isElHayaOnly
+            ? const Color(0xFFC41E3A)
+            : const Color(0xFFD4A017);
     final secondaryColor = isAI
         ? const Color(0xFF9B8DD0)
-        : const Color(0xFFFFD54F);
+        : isElHayaOnly
+            ? const Color(0xFFFF8F00)
+            : const Color(0xFFFFD54F);
+
+    final emoji = isAI
+        ? '🤖'
+        : isBoth
+            ? '🔥💎'
+            : isElHayaOnly
+                ? '💎'
+                : '🔥';
+    final headline = isBoth
+        ? 'CHKOBBA + HAYA!'
+        : isElHayaOnly
+            ? 'EL HAYA ! 7♦'
+            : 'CHKOBBA!';
+    final subtitle = isBoth
+        ? (isAI ? 'IA · Chkobba & 7♦!' : 'Bravo ! Chkobba + 7♦!')
+        : isElHayaOnly
+            ? (isAI ? 'IA prend le 7♦ · +1 pt' : '7 de Dinari ! · +1 pt')
+            : (isAI ? 'IA  ·  +1 point' : 'Bravo !  ·  +1 point');
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 20),
@@ -203,7 +246,7 @@ class _ChkobbaPopupState extends State<ChkobbaPopup>
         children: [
           // ── Emoji line ────────────────────────────
           Text(
-            isAI ? '🤖' : '🔥',
+            emoji,
             style: const TextStyle(fontSize: 32),
           ),
           const SizedBox(height: 4),
@@ -232,12 +275,13 @@ class _ChkobbaPopupState extends State<ChkobbaPopup>
                 ).createShader(bounds);
               },
               child: Text(
-                'CHKOBBA!',
+                headline,
+                textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 38,
+                  fontSize: isBoth ? 28 : 34,
                   fontWeight: FontWeight.w900,
                   color: Colors.white,
-                  letterSpacing: 3,
+                  letterSpacing: isBoth ? 1.8 : 2.6,
                   shadows: [
                     Shadow(
                       color: Colors.black.withAlpha(60),
@@ -267,15 +311,23 @@ class _ChkobbaPopupState extends State<ChkobbaPopup>
                 Icon(
                   isAI ? Icons.smart_toy : Icons.emoji_events,
                   size: 16,
-                  color: isAI ? Colors.white60 : const Color(0xFF8B4513),
+                  color: isAI
+                      ? Colors.white60
+                      : isElHayaOnly
+                          ? const Color(0xFFFFE082)
+                          : const Color(0xFF8B4513),
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  isAI ? 'IA  ·  +1 point' : 'Bravo !  ·  +1 point',
+                  subtitle,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: isAI ? Colors.white70 : const Color(0xFF6D3008),
+                    color: isAI
+                        ? Colors.white70
+                        : isElHayaOnly
+                            ? Colors.white
+                            : const Color(0xFF6D3008),
                     letterSpacing: 0.5,
                   ),
                 ),

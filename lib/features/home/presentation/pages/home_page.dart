@@ -96,24 +96,10 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
     super.dispose();
   }
 
-  void _showFeatureSnackBar(String feature) {
-    final themeProvider = Provider.of<ThemeProvider>(context, listen: false);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$feature en développement'),
-        backgroundColor: themeProvider.isRedTheme ? AppColors.primaryRed : AppColors.grey900,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        margin: const EdgeInsets.all(16),
-      ),
-    );
-  }
-
   void _startQuickGame() async {
     _audioService.playButtonTap();
     final config = await GameSetupDialog.show(context);
-    
+
     if (config != null && mounted) {
       Navigator.push(
         context,
@@ -134,8 +120,9 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
           transitionDuration: const Duration(milliseconds: 400),
         ),
       ).then((_) {
-        // Refresh high score when returning from game
-        if (mounted) _loadHighScore();
+        if (!mounted) return;
+        _audioService.enterLobby();
+        _loadHighScore();
       });
     }
   }
@@ -151,16 +138,16 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                   ? AppColors.primaryGradient
                   : AppColors.whiteGradient,
             ),
-            child: SafeArea(
-              child: Stack(
-                children: [
-                  _buildBackground(themeProvider),
-                  FadeTransition(
+            child: Stack(
+              children: [
+                RepaintBoundary(child: _buildBackground(themeProvider)),
+                SafeArea(
+                  child: FadeTransition(
                     opacity: _fadeAnimation,
                     child: _buildContent(themeProvider),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         );
@@ -197,48 +184,38 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
   Widget _buildContent(ThemeProvider themeProvider) {
     return Column(
       children: [
-        // Header
         _buildHeader(themeProvider),
-
-        const SizedBox(height: 12),
-
-        // Main Content - Single Row
+        const SizedBox(height: 8),
         Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Game Modes
-                SizedBox(
-                  width: 450,
-                  child: _buildGameModesSection(themeProvider),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final gap = constraints.maxWidth < 680 ? 10.0 : 14.0;
+              return Padding(
+                padding: EdgeInsets.symmetric(horizontal: gap),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      flex: 5,
+                      child: _buildGameModesSection(themeProvider),
+                    ),
+                    SizedBox(width: gap),
+                    Expanded(
+                      flex: 3,
+                      child: _buildStatsSection(themeProvider),
+                    ),
+                    SizedBox(width: gap),
+                    Expanded(
+                      flex: 2,
+                      child: _buildQuickActionsColumn(themeProvider),
+                    ),
+                  ],
                 ),
-
-                const SizedBox(width: 16),
-
-                // Profile/Stats
-                SizedBox(
-                  width: 280,
-                  child: _buildStatsSection(themeProvider),
-                ),
-
-                const SizedBox(width: 16),
-
-                // Quick Actions
-                SizedBox(
-                  width: 200,
-                  child: _buildQuickActionsColumn(themeProvider),
-                ),
-
-                const SizedBox(width: 16),
-              ],
-            ),
+              );
+            },
           ),
         ),
-
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
       ],
     );
   }
@@ -392,50 +369,49 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
+                const spacing = 8.0;
+                final itemWidth = (constraints.maxWidth - spacing) / 2;
+                final itemHeight =
+                    ((constraints.maxHeight - spacing) / 2).clamp(48.0, 220.0);
+                final ratio = (itemWidth / itemHeight).clamp(1.1, 4.2);
+
                 return GridView.count(
                   crossAxisCount: 2,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 2.0,
+                  mainAxisSpacing: spacing,
+                  crossAxisSpacing: spacing,
+                  childAspectRatio: ratio,
                   physics: const NeverScrollableScrollPhysics(),
                   children: [
-                    _buildGameModeCard(
-                      'Partie Rapide',
-                      'vs IA',
-                      Icons.flash_on,
-                      _startQuickGame,
-                      themeProvider,
-                      isPrimary: true,
+                    RepaintBoundary(
+                      child: _buildGameModeCard(
+                        'Partie Rapide',
+                        '1 vs 1 • IA',
+                        Icons.flash_on,
+                        _startQuickGame,
+                        themeProvider,
+                        isPrimary: true,
+                      ),
                     ),
                     _buildGameModeCard(
                       'Multijoueur',
                       'En ligne',
                       Icons.people,
-                          () => Navigator.pushNamed(context, '/lobby'),
+                      () => Navigator.pushNamed(context, '/lobby'),
                       themeProvider,
-                    ),
-                    _buildGameModeCard(
-                      'Tournoi',
-                      'Compétition',
-                      Icons.emoji_events,
-                          () => _showFeatureSnackBar('Tournoi'),
-                      themeProvider,
-                      isComingSoon: true,
                     ),
                     _buildGameModeCard(
                       'Tutoriel',
                       'Apprendre',
                       Icons.school,
-                          () => Navigator.pushNamed(context, '/tutorial'),
+                      () => Navigator.pushNamed(context, '/tutorial'),
                       themeProvider,
                     ),
                     _buildGameModeCard(
-                      '2 vs 2',
-                      'Équipe',
-                      Icons.group,
-                          () => _showFeatureSnackBar('Mode Équipe'),
+                      'Règles',
+                      'Guide officiel',
+                      Icons.menu_book_rounded,
+                      () => Navigator.pushNamed(context, '/rules'),
                       themeProvider,
-                      isComingSoon: true,
                     ),
                   ],
                 );
@@ -711,34 +687,43 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: themeProvider.borderColor),
       ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          _buildQuickActionButton(
-            Icons.emoji_events,
-            'Classement',
-            themeProvider,
-            () => Navigator.pushNamed(context, '/leaderboard'),
-          ),
-          _buildQuickActionButton(
-            Icons.history,
-            'Historique',
-            themeProvider,
-            () => Navigator.pushNamed(context, '/history'),
-          ),
-          _buildQuickActionButton(
-            Icons.settings,
-            'Paramètres',
-            themeProvider,
-            () => Navigator.pushNamed(context, '/settings'),
-          ),
-          _buildQuickActionButton(
-            Icons.help_outline,
-            'Aide',
-            themeProvider,
-            () => Navigator.pushNamed(context, '/rules'),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _buildQuickActionButton(
+                    Icons.emoji_events,
+                    'Classement',
+                    themeProvider,
+                    () => Navigator.pushNamed(context, '/leaderboard'),
+                  ),
+                  _buildQuickActionButton(
+                    Icons.history,
+                    'Historique',
+                    themeProvider,
+                    () => Navigator.pushNamed(context, '/history'),
+                  ),
+                  _buildQuickActionButton(
+                    Icons.settings,
+                    'Paramètres',
+                    themeProvider,
+                    () => Navigator.pushNamed(context, '/settings'),
+                  ),
+                  _buildQuickActionButton(
+                    Icons.help_outline,
+                    'Aide',
+                    themeProvider,
+                    () => Navigator.pushNamed(context, '/rules'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
