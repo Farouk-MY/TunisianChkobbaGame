@@ -79,8 +79,7 @@ class ProfileService extends ChangeNotifier {
     totalChkobbas = 0;
   }
 
-  double get winRate =>
-      gamesPlayed == 0 ? 0 : (gamesWon / gamesPlayed * 100);
+  double get winRate => gamesPlayed == 0 ? 0 : (gamesWon / gamesPlayed * 100);
 
   int get level => (gamesPlayed ~/ 5) + 1;
 

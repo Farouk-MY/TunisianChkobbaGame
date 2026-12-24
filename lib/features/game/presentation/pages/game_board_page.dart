@@ -6,18 +6,36 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/game_constants.dart';
+import '../../../../core/localization/app_localization_config.dart';
+import '../../../../core/services/app_settings_provider.dart';
 import '../../../../core/services/audio_service.dart';
-import '../../../../core/services/game_history_service.dart';
+import '../../../../core/services/profile_service.dart';
 import '../../../../core/theme/theme_provider.dart';
+import '../../../ai/ai_engine/ai_personality.dart';
+import '../../../multiplayer/presentation/widgets/match_chat_sheet.dart';
+import '../../../profile/data/services/statistics_service.dart';
+import '../../../profile/domain/models/player_career_stats.dart';
+import '../../../reactions/data/quick_message_service.dart';
+import '../../../reactions/data/reaction_service.dart';
+import '../../../reactions/domain/ai_reaction_policy.dart';
+import '../../../reactions/domain/quick_message_models.dart';
+import '../../../reactions/domain/reaction_models.dart';
 import '../../domain/entities/card.dart' as game_card;
 import '../../domain/entities/game_state.dart';
+import '../../domain/usecases/calculate_score_usecase.dart';
+import '../celebrations/special_event_controllers.dart';
 import '../providers/game_provider.dart';
 import '../widgets/card_dealing_animation.dart';
-import '../widgets/chkobba_popup.dart';
-import '../widgets/draggable_card_widget.dart';
+import '../widgets/chkobba_celebration_animation.dart';
 import '../widgets/game_setup_dialog.dart';
+import '../widgets/gameplay_landscape_metrics.dart';
+import '../widgets/gameplay_seat_widgets.dart';
+import '../widgets/gameplay_table_surface.dart';
+import '../widgets/hayya_snake_animation.dart';
+import '../widgets/live_score_hud.dart';
 import '../widgets/playing_card_widget.dart';
 import '../widgets/round_score_board.dart';
+import '../widgets/seat_communication_overlays.dart';
 
 class GameBoardPage extends StatefulWidget {
   final GameConfig? config;
@@ -35,13 +53,21 @@ class GameBoardPage extends StatefulWidget {
   State<GameBoardPage> createState() => _GameBoardPageState();
 }
 
-class _GameBoardPageState extends State<GameBoardPage> {
+class _GameBoardPageState extends State<GameBoardPage>
+    with TickerProviderStateMixin {
   late final AudioService _audioService;
+  late final GameplaySpecialEventCoordinator _specialEvents;
   GameProvider? _gameProvider;
 
   final GlobalKey _tableZoneKey = GlobalKey();
   final Map<String, GlobalKey> _tableCardKeys = <String, GlobalKey>{};
   final ValueNotifier<Color?> _dragGlowColor = ValueNotifier<Color?>(null);
+  final SeatAnchorRegistry _seatAnchors = SeatAnchorRegistry();
+  final InMemorySessionChatController _sessionChat =
+      InMemorySessionChatController();
+  ReactionService? _fallbackReactionService;
+  QuickMessageService? _fallbackQuickMessageService;
+  CommsPopoverTab _activeCommsTab = CommsPopoverTab.none;
 
   // Continuous drag state (visual tracking only; legality delegated to GameProvider)
   game_card.Card? _draggingCard;
@@ -56,12 +82,9 @@ class _GameBoardPageState extends State<GameBoardPage> {
   bool _showingScoreBoard = false;
   bool _isExiting = false;
 
-  // Chkobba / El Haya celebration state driven by authoritative TurnOutcome
-  bool _showChkobbaPopup = false;
-  bool _isChkobbaAI = false;
-  CelebrationType _celebrationMode = CelebrationType.chkobba;
-  int _lastCelebratedTurnEpoch = -1;
-  Timer? _chkobbaTimer;
+  // Synchronized Chkobba & Hayya celebration tracking (authoritative TurnOutcome)
+  String? _lastCelebratedSessionTurnKey;
+  Alignment _lastSevenDiamondsAlignment = const Alignment(0.0, 0.14);
 
   // Feedback hint banner
   String? _feedbackHint;
@@ -73,10 +96,26 @@ class _GameBoardPageState extends State<GameBoardPage> {
   bool _gameEndScheduled = false;
   bool _redealScheduled = false;
 
+  // Reactions, live score breakdown history & career statistics deduplication
+  final AIReactionPolicy _aiReactionPolicy = AIReactionPolicy();
+  final CalculateScoreUseCase _scoreCalc = CalculateScoreUseCase();
+  final List<ProvisionalRoundBreakdown> _completedRoundsHistory = [];
+  int _lastRoundBreakdownRecorded = 0;
+  int _lastAiReactionEpoch = -1;
+  DateTime? _matchStartedAt;
+  String? _recordedMatchId;
+
   @override
   void initState() {
     super.initState();
     _audioService = widget.audioService ?? AudioService();
+    _specialEvents = GameplaySpecialEventCoordinator(
+      vsync: this,
+      audioService: _audioService,
+      onSequenceStarted: _handleSpecialSequenceStarted,
+      onAllSequencesIdle: _handleSpecialSequencesIdle,
+    );
+    unawaited(_specialEvents.preloadAll());
     if (widget.autoStart) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_isExiting) {
@@ -90,11 +129,45 @@ class _GameBoardPageState extends State<GameBoardPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _gameProvider = context.read<GameProvider>();
+    _gameProvider?.setUiHandlesSpecialEventAudio(true);
+  }
+
+  void _handleSpecialSequenceStarted() {
+    final gp = _gameProvider;
+    if (gp != null && gp.isSessionActive) {
+      gp.pauseTurnTimer();
+      gp.setCelebrationHold(true);
+    }
+  }
+
+  void _handleSpecialSequencesIdle() {
+    final gp = _gameProvider;
+    if (gp != null && gp.isSessionActive && !_isExiting) {
+      gp.setCelebrationHold(false);
+      if (gp.gameState?.isPlaying == true && !_showingScoreBoard) {
+        gp.resumeTurnTimer();
+      }
+    }
+    if (mounted && !_isExiting) {
+      setState(() {});
+    }
   }
 
   Future<void> _initAudioAndGame() async {
     final gp = context.read<GameProvider>();
     final cfg = widget.config;
+    AppSettingsProvider? appSettings;
+    ReactionService? reactionService;
+    try {
+      appSettings = context.read<AppSettingsProvider>();
+    } catch (_) {}
+    try {
+      reactionService = context.read<ReactionService>();
+    } catch (_) {}
+
+    if (reactionService != null && mounted) {
+      unawaited(reactionService.precacheAll(context));
+    }
 
     unawaited(
       _audioService.initialize().then((_) {
@@ -104,23 +177,77 @@ class _GameBoardPageState extends State<GameBoardPage> {
       }),
     );
 
+    _matchStartedAt = DateTime.now();
     await gp.startQuickGameVsAI(
-      playerName: cfg?.playerName ?? 'Vous',
-      aiDifficulty: cfg?.aiDifficulty ?? GameConstants.aiMedium,
+      playerName: cfg?.playerName ?? context.l10n.termPlayer,
+      aiDifficulty: cfg?.aiDifficulty ??
+          appSettings?.defaultAiDifficulty ??
+          GameConstants.aiMedium,
+      aiPersonalityId: appSettings?.aiPersonality ?? 'respectful',
       targetScore: cfg?.targetScore ?? GameConstants.defaultTargetScore,
-      turnTimeoutSeconds: cfg?.turnTimeoutSeconds ?? GameConstants.turnTimeout,
+      turnTimeoutSeconds: cfg?.turnTimeoutSeconds ??
+          appSettings?.effectiveTimeoutSeconds ??
+          GameConstants.turnTimeout,
       waitForDealing: true,
       autoScheduleAITurn: true,
+      isTeamMode: cfg?.isTeamMode ?? false,
+      partnerName: context.l10n.gamePartnerLabel,
     );
+  }
+
+  ReactionService _resolveReactionService(
+    BuildContext context, {
+    bool listen = false,
+  }) {
+    try {
+      return listen
+          ? context.watch<ReactionService>()
+          : context.read<ReactionService>();
+    } catch (_) {
+      return _fallbackReactionService ??= ReactionService();
+    }
+  }
+
+  QuickMessageService _resolveQuickMessageService(
+    BuildContext context, {
+    bool listen = false,
+  }) {
+    try {
+      return listen
+          ? context.watch<QuickMessageService>()
+          : context.read<QuickMessageService>();
+    } catch (_) {
+      return _fallbackQuickMessageService ??= QuickMessageService();
+    }
+  }
+
+  void _clearSessionComms() {
+    _sessionChat.clearSession();
+    _fallbackReactionService?.clearAll();
+    _fallbackQuickMessageService?.clearAll();
+    if (mounted) {
+      try {
+        context.read<ReactionService>().clearAll();
+      } catch (_) {}
+      try {
+        context.read<QuickMessageService>().clearAll();
+      } catch (_) {}
+    }
+    _activeCommsTab = CommsPopoverTab.none;
   }
 
   @override
   void dispose() {
-    _chkobbaTimer?.cancel();
     _feedbackTimer?.cancel();
     _dragGlowColor.dispose();
+    _specialEvents.dispose();
+    _sessionChat.dispose();
+    _fallbackReactionService?.dispose();
+    _fallbackQuickMessageService?.dispose();
 
     final gp = _gameProvider;
+    gp?.setUiHandlesSpecialEventAudio(false);
+    gp?.setCelebrationHold(false);
     if (gp != null && gp.isSessionActive && !_isExiting) {
       unawaited(gp.endGameSession(reason: GameSessionEndReason.disposed));
     }
@@ -146,11 +273,20 @@ class _GameBoardPageState extends State<GameBoardPage> {
   }) async {
     if (_isExiting) return;
     _isExiting = true;
-    _chkobbaTimer?.cancel();
     _feedbackTimer?.cancel();
+    unawaited(_specialEvents.cancelAll(stopAudio: true));
     _resetDragState(clearProviderSelection: false);
 
     final gp = context.read<GameProvider>();
+    final gs = gp.gameState;
+    if (gs != null &&
+        gp.isSessionActive &&
+        !gs.isGameOver &&
+        gs.captureHistory.isNotEmpty) {
+      unawaited(_recordMatchResultOnce(gp, gs, abandoned: true));
+    }
+    _clearSessionComms();
+
     await gp.endGameSession(reason: reason);
 
     if (mounted) {
@@ -163,6 +299,7 @@ class _GameBoardPageState extends State<GameBoardPage> {
   }) {
     final gp = context.read<GameProvider>();
     final isRed = context.read<ThemeProvider>().isRedTheme;
+    final l10n = context.l10n;
     gp.pauseTurnTimer();
 
     showDialog<bool>(
@@ -176,13 +313,13 @@ class _GameBoardPageState extends State<GameBoardPage> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
             side: BorderSide(
-              color: (isRed ? AppColors.gold : AppColors.primaryRed)
-                  .withAlpha(70),
+              color:
+                  (isRed ? AppColors.gold : AppColors.primaryRed).withAlpha(70),
             ),
           ),
-          title: Text('Quitter la partie ?', style: TextStyle(color: txt)),
+          title: Text(l10n.gameExitTitle, style: TextStyle(color: txt)),
           content: Text(
-            'Votre partie en cours sera interrompue et l\'IA sera arrêtée.',
+            l10n.gameExitBody,
             style: TextStyle(color: sub),
           ),
           actions: [
@@ -192,7 +329,7 @@ class _GameBoardPageState extends State<GameBoardPage> {
                 Navigator.of(dialogContext).pop(false);
               },
               child: Text(
-                'Continuer',
+                l10n.gameContinueButton,
                 style: TextStyle(
                   color: isRed ? AppColors.gold : AppColors.primaryRed,
                   fontWeight: FontWeight.w700,
@@ -208,7 +345,7 @@ class _GameBoardPageState extends State<GameBoardPage> {
                 backgroundColor: AppColors.primaryRed,
                 foregroundColor: Colors.white,
               ),
-              child: const Text('Quitter'),
+              child: Text(l10n.gameLeaveButton),
             ),
           ],
         );
@@ -233,6 +370,47 @@ class _GameBoardPageState extends State<GameBoardPage> {
   void _syncTableCardKeys(List<game_card.Card> tableCards) {
     final activeIds = tableCards.map((c) => c.id).toSet();
     _tableCardKeys.removeWhere((id, _) => !activeIds.contains(id));
+    if (activeIds.contains('7_diamonds')) {
+      _captureSevenDiamondsOrigin();
+    }
+  }
+
+  void _captureSevenDiamondsOrigin() {
+    final key = _tableCardKeys['7_diamonds'];
+    final box = key?.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !mounted) return;
+    final screen = MediaQuery.maybeOf(context)?.size;
+    if (screen == null || screen.width <= 0 || screen.height <= 0) return;
+    final center = box.localToGlobal(box.size.center(Offset.zero));
+    final alignX = ((center.dx / screen.width) * 2.0 - 1.0).clamp(-0.65, 0.65);
+    final alignY = ((center.dy / screen.height) * 2.0 - 1.0).clamp(-0.45, 0.55);
+    _lastSevenDiamondsAlignment = Alignment(alignX, alignY);
+  }
+
+  MascotCharacter _resolveHumanMascot() {
+    AppSettingsProvider? appSettings;
+    ProfileService? profile;
+    try {
+      appSettings = context.read<AppSettingsProvider>();
+    } catch (_) {}
+    try {
+      profile = context.read<ProfileService>();
+    } catch (_) {}
+    return MascotCharacter.fromId(
+      appSettings?.preferredMascot,
+      genderFallback: profile?.gender ?? _audioService.voiceGender,
+    );
+  }
+
+  /// Deterministic mascot character per player seat so reactions and Chkobba /
+  /// Hayya voice speakers stay 100% consistent without random speaker switching.
+  MascotCharacter _mascotForPlayerId(String playerId, GameState gameState) {
+    final humanMascot = _resolveHumanMascot();
+    final idx = gameState.players.indexWhere((p) => p.id == playerId);
+    if (idx <= 0 || (gameState.isTeamMode && idx == 2)) {
+      return humanMascot;
+    }
+    return humanMascot.opposite;
   }
 
   void _showTransientHint(String message, Color color) {
@@ -543,12 +721,27 @@ class _GameBoardPageState extends State<GameBoardPage> {
           _syncTableCardKeys(gameState.tableCards);
           _scheduleStateOverlays(gp, gameState, isRed);
 
-          final isDealingActive =
-              gp.isDealing &&
+          final isDealingActive = gp.isDealing &&
               (gameState.players[0].hand.isNotEmpty ||
                   gameState.tableCards.isNotEmpty);
           final isRedealActive =
               _showRedealAnimation && gameState.players[0].hand.isNotEmpty;
+
+          final seats = SeatLayoutResolver.resolve(
+            gameState: gameState,
+            localPlayerId: gameState.players[0].id,
+          );
+          final reactionService = _resolveReactionService(context);
+          final quickMessageService = _resolveQuickMessageService(context);
+
+          AppSettingsProvider? appSettings;
+          try {
+            appSettings = context.watch<AppSettingsProvider>();
+          } catch (_) {}
+          final reactionsEnabled = appSettings?.reactionsEnabled ?? true;
+          final reducedMotion = appSettings?.reducedMotion ?? false;
+          final activeLocaleCode =
+              Localizations.maybeLocaleOf(context)?.languageCode ?? 'fr';
 
           return Scaffold(
             body: Container(
@@ -570,52 +763,144 @@ class _GameBoardPageState extends State<GameBoardPage> {
                   SafeArea(
                     child: LayoutBuilder(
                       builder: (context, constraints) {
-                        final isCompact =
-                            constraints.maxHeight < 410 ||
-                            constraints.maxWidth < 700;
-                        final rightPanelW =
-                            (constraints.maxWidth * 0.11).clamp(72.0, 96.0);
-                        final handH =
-                            (constraints.maxHeight * 0.25).clamp(84.0, 114.0);
+                        final metrics = GameplayLandscapeMetrics.compute(
+                          maxWidth: constraints.maxWidth,
+                          maxHeight: constraints.maxHeight,
+                          isTeamMode: gameState.isTeamMode,
+                          tableCardCount: gameState.tableCards.length,
+                          handCardCount: gameState.players[0].hand.length,
+                        );
+                        final topSeat = seats[TableSeatPosition.top];
+                        final leftSeat = seats[TableSeatPosition.left];
+                        final rightSeat = seats[TableSeatPosition.right];
+                        final bottomSeat = seats[TableSeatPosition.bottom]!;
 
-                        return Column(
+                        return Stack(
+                          key: _seatAnchors.boardStackKey,
+                          clipBehavior: Clip.none,
                           children: [
-                            _buildTopBar(
-                              gameState: gameState,
-                              gp: gp,
-                              isRed: isRed,
-                              isCompact: isCompact,
-                            ),
-                            Expanded(
-                              child: Row(
-                                children: [
-                                  SizedBox(width: isCompact ? 6 : 10),
-                                  Expanded(
-                                    child: _buildGameTable(
-                                      gameState: gameState,
-                                      gp: gp,
-                                      isRed: isRed,
-                                      isCompact: isCompact,
-                                      hideTableCards: isDealingActive,
-                                    ),
+                            Column(
+                              children: [
+                                _buildTopBar(
+                                  gameState: gameState,
+                                  gp: gp,
+                                  topSeat: topSeat,
+                                  isRed: isRed,
+                                  metrics: metrics,
+                                  reactionsEnabled: reactionsEnabled,
+                                ),
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      if (gameState.isTeamMode &&
+                                          leftSeat != null)
+                                        Padding(
+                                          padding: EdgeInsets.only(
+                                            left: metrics.isUltraCompact ? 3 : 6,
+                                          ),
+                                          child: SideOpponentSeatPanel(
+                                            key: _seatAnchors
+                                                .keyFor(TableSeatPosition.left),
+                                            seat: leftSeat,
+                                            isRedTheme: isRed,
+                                            metrics: metrics,
+                                          ),
+                                        ),
+                                      Expanded(
+                                        child: _buildGameTable(
+                                          gameState: gameState,
+                                          gp: gp,
+                                          isRed: isRed,
+                                          metrics: metrics,
+                                          hideTableCards: isDealingActive,
+                                        ),
+                                      ),
+                                      if (gameState.isTeamMode &&
+                                          rightSeat != null)
+                                        Padding(
+                                          padding: EdgeInsets.only(
+                                            right:
+                                                metrics.isUltraCompact ? 3 : 6,
+                                          ),
+                                          child: SideOpponentSeatPanel(
+                                            key: _seatAnchors.keyFor(
+                                                TableSeatPosition.right),
+                                            seat: rightSeat,
+                                            isRedTheme: isRed,
+                                            metrics: metrics,
+                                          ),
+                                        ),
+                                    ],
                                   ),
-                                  _buildRightPanel(
+                                ),
+                                _buildBottomBar(
+                                  gameState: gameState,
+                                  gp: gp,
+                                  bottomSeat: bottomSeat,
+                                  isRed: isRed,
+                                  metrics: metrics,
+                                  reactionsEnabled: reactionsEnabled,
+                                  hideCards: isDealingActive || isRedealActive,
+                                ),
+                              ],
+                            ),
+
+                            // Seat-originated animated reactions (multi-seat, non-blocking)
+                            SeatOriginatedReactionLayer(
+                              gameState: gameState,
+                              localPlayerId: gameState.players[0].id,
+                              reactionService: reactionService,
+                              seatAnchors: _seatAnchors,
+                              metrics: metrics,
+                              isRedTheme: isRed,
+                              reducedMotion: reducedMotion,
+                            ),
+
+                            // Seat-originated quick speech bubbles (RTL/LTR, directional tails)
+                            SeatQuickSpeechBubbleLayer(
+                              gameState: gameState,
+                              localPlayerId: gameState.players[0].id,
+                              quickMessageService: quickMessageService,
+                              reactionService: reactionService,
+                              seatAnchors: _seatAnchors,
+                              metrics: metrics,
+                              isRedTheme: isRed,
+                              reducedMotion: reducedMotion,
+                            ),
+
+                            // Unified non-blocking Reactions / Quick Phrases popover
+                            if (_activeCommsTab != CommsPopoverTab.none)
+                              GameplayCommsPopover(
+                                activeTab: _activeCommsTab,
+                                character: _resolveHumanMascot(),
+                                isRedTheme: isRed,
+                                reducedMotion: reducedMotion,
+                                metrics: metrics,
+                                activeLocaleCode: activeLocaleCode,
+                                reactionCooldownMs: reactionService
+                                    .remainingCooldownMs(gameState.players[0].id),
+                                quickMessageCooldownMs: quickMessageService
+                                    .remainingCooldownMs(gameState.players[0].id),
+                                onSelectReaction: (id) {
+                                  _sendLocalReaction(
                                     gameState: gameState,
-                                    gp: gp,
-                                    isRed: isRed,
-                                    width: rightPanelW,
-                                    isCompact: isCompact,
-                                  ),
-                                ],
+                                    reactionId: id,
+                                    reactionsEnabled: reactionsEnabled,
+                                  );
+                                },
+                                onSelectQuickPhrase: (phraseId, langCode) {
+                                  _sendLocalQuickPhrase(
+                                    gameState: gameState,
+                                    phraseId: phraseId,
+                                    languageCode: langCode,
+                                  );
+                                },
+                                onDismiss: () {
+                                  setState(
+                                    () => _activeCommsTab = CommsPopoverTab.none,
+                                  );
+                                },
                               ),
-                            ),
-                            _buildPlayerHand(
-                              gameState: gameState,
-                              gp: gp,
-                              isRed: isRed,
-                              height: handH,
-                              hideCards: isDealingActive || isRedealActive,
-                            ),
                           ],
                         );
                       },
@@ -630,7 +915,14 @@ class _GameBoardPageState extends State<GameBoardPage> {
                           'deal_${gp.activeSessionId}_r${gameState.roundNumber}',
                         ),
                         playerCards: gameState.players[0].hand,
-                        aiCards: gameState.players[1].hand,
+                        aiCards: seats[TableSeatPosition.top]?.player.hand ??
+                            gameState.players[1].hand,
+                        leftOpponentCards:
+                            seats[TableSeatPosition.left]?.player.hand ??
+                                const [],
+                        rightOpponentCards:
+                            seats[TableSeatPosition.right]?.player.hand ??
+                                const [],
                         tableCards: gameState.tableCards,
                         isRedTheme: isRed,
                         isRedeal: false,
@@ -647,7 +939,14 @@ class _GameBoardPageState extends State<GameBoardPage> {
                           'redeal_${gp.activeSessionId}_r${gameState.roundNumber}_${gameState.captureHistory.length}',
                         ),
                         playerCards: gameState.players[0].hand,
-                        aiCards: gameState.players[1].hand,
+                        aiCards: seats[TableSeatPosition.top]?.player.hand ??
+                            gameState.players[1].hand,
+                        leftOpponentCards:
+                            seats[TableSeatPosition.left]?.player.hand ??
+                                const [],
+                        rightOpponentCards:
+                            seats[TableSeatPosition.right]?.player.hand ??
+                                const [],
                         tableCards: const [],
                         isRedTheme: isRed,
                         isRedeal: true,
@@ -656,22 +955,33 @@ class _GameBoardPageState extends State<GameBoardPage> {
                       ),
                     ),
 
-                  // Chkobba / El Haya celebration overlay
-                  if (_showChkobbaPopup)
-                    Positioned.fill(
-                      child: GestureDetector(
-                        onTap: _dismissChkobbaPopup,
-                        child: Container(
-                          color: Colors.black54,
-                          child: Center(
-                            child: ChkobbaPopup(
-                              isAI: _isChkobbaAI,
-                              mode: _celebrationMode,
-                            ),
-                          ),
-                        ),
-                      ),
+                  // Synchronized Chkobba & Hayya audiovisual overlays
+                  Positioned.fill(
+                    child: ListenableBuilder(
+                      listenable: _specialEvents,
+                      builder: (context, _) {
+                        final event = _specialEvents.activeEvent;
+                        final anim = _specialEvents.activeAnimation;
+                        if (event == null || anim == null) {
+                          return const SizedBox.shrink();
+                        }
+                        if (event.kind == SpecialEventKind.chkobba) {
+                          return ChkobbaCelebrationAnimation(
+                            progress: anim,
+                            payload: event,
+                            reducedMotion: reducedMotion,
+                            isRedTheme: isRed,
+                          );
+                        }
+                        return HayyaSnakeAnimation(
+                          progress: anim,
+                          payload: event,
+                          reducedMotion: reducedMotion,
+                          isRedTheme: isRed,
+                        );
+                      },
                     ),
+                  ),
                 ],
               ),
             ),
@@ -681,18 +991,161 @@ class _GameBoardPageState extends State<GameBoardPage> {
     );
   }
 
+  void _toggleCommsTab(CommsPopoverTab tab) {
+    _audioService.playButtonTap();
+    setState(() {
+      _activeCommsTab =
+          _activeCommsTab == tab ? CommsPopoverTab.none : tab;
+    });
+  }
+
+  void _sendLocalReaction({
+    required GameState gameState,
+    required ReactionId reactionId,
+    required bool reactionsEnabled,
+  }) {
+    final human = gameState.players[0];
+    final reactionService = _resolveReactionService(context);
+    reactionService.triggerLocalReaction(
+      senderId: human.id,
+      senderName: human.name,
+      reactionId: reactionId,
+      character: _resolveHumanMascot(),
+      reactionsEnabled: reactionsEnabled,
+    );
+    setState(() => _activeCommsTab = CommsPopoverTab.none);
+  }
+
+  void _sendLocalQuickPhrase({
+    required GameState gameState,
+    required QuickPhraseId phraseId,
+    required String languageCode,
+  }) {
+    final human = gameState.players[0];
+    final quickService = _resolveQuickMessageService(context);
+    quickService.triggerLocalQuickMessage(
+      senderId: human.id,
+      senderName: human.name,
+      phraseId: phraseId,
+      languageCode: languageCode,
+    );
+    setState(() => _activeCommsTab = CommsPopoverTab.none);
+  }
+
+  void _openOfflineMatchChat(GameState gameState, bool isRed) {
+    _audioService.playButtonTap();
+    if (_activeCommsTab != CommsPopoverTab.none) {
+      setState(() => _activeCommsTab = CommsPopoverTab.none);
+    }
+    final human = gameState.players[0];
+    _sessionChat.updateLocalIdentity(
+      senderId: human.id,
+      senderName: human.name,
+    );
+    unawaited(
+      MatchChatSheet.show(
+        context: context,
+        matchId: 'offline_$_lastTrackedSessionId',
+        currentUserId: human.id,
+        currentUserName: human.name,
+        isRedTheme: isRed,
+        chatMuted: false,
+        blockedUserIds: const {},
+        gateway: _sessionChat,
+      ),
+    );
+  }
+
   void _syncSessionTracking(GameProvider gp, GameState gameState) {
     final sessionId = gp.activeSessionId ?? -1;
+    _sessionChat.updateLocalIdentity(
+      senderId: gameState.players[0].id,
+      senderName: gameState.players[0].name,
+    );
+
     if (sessionId != _lastTrackedSessionId) {
       _lastTrackedSessionId = sessionId;
       _lastHumanHandCount = gameState.players[0].hand.length;
-      _lastCelebratedTurnEpoch = -1;
+      _lastCelebratedSessionTurnKey = null;
+      _lastAiReactionEpoch = -1;
+      _lastRoundBreakdownRecorded = 0;
+      _completedRoundsHistory.clear();
+      _recordedMatchId = null;
+      _matchStartedAt = DateTime.now();
+      _aiReactionPolicy.reset();
+      _specialEvents.resetSessionHistory();
+      unawaited(_specialEvents.cancelAll(stopAudio: false));
+      _sessionChat.clearSession();
+      _activeCommsTab = CommsPopoverTab.none;
       _showRedealAnimation = false;
-      _showChkobbaPopup = false;
       _roundEndScheduled = false;
       _gameEndScheduled = false;
       _redealScheduled = false;
       _showingScoreBoard = false;
+    }
+
+    // Trigger AI context reaction at most once per turnEpoch from the acting seat
+    final outcome = gp.lastTurnOutcome;
+    if (outcome != null &&
+        outcome.sessionId == sessionId &&
+        outcome.turnEpoch != _lastAiReactionEpoch &&
+        !_isExiting) {
+      _lastAiReactionEpoch = outcome.turnEpoch;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _isExiting) return;
+        AppSettingsProvider? appSettings;
+        try {
+          appSettings = context.read<AppSettingsProvider>();
+        } catch (_) {}
+        final reactionsEnabled = appSettings?.reactionsEnabled ?? true;
+        final personality =
+            AiPersonality.fromId(appSettings?.aiPersonality ?? 'respectful');
+        final reactionService = _resolveReactionService(context);
+        final quickService = _resolveQuickMessageService(context);
+
+        final sender = outcome.byAI && outcome.actorPlayerId.isNotEmpty
+            ? (gameState.getPlayerById(outcome.actorPlayerId) ??
+                (gameState.players.length > 1
+                    ? gameState.players[1]
+                    : gameState.players[0]))
+            : (gameState.players.length > 1
+                ? gameState.players[1]
+                : gameState.players[0]);
+        final mascot = _mascotForPlayerId(sender.id, gameState);
+        final aiReaction = _aiReactionPolicy.evaluateTurnOutcome(
+          outcome: outcome,
+          state: gameState,
+          personality: personality,
+          aiPlayerId: sender.id,
+          reactionsEnabled: reactionsEnabled,
+          mascot: mascot,
+        );
+        if (aiReaction != null) {
+          reactionService.triggerLocalReaction(
+            senderId: sender.id,
+            senderName: sender.name,
+            reactionId: aiReaction,
+            character: mascot,
+            reactionsEnabled: reactionsEnabled,
+            byAI: true,
+          );
+        }
+        if (reactionsEnabled &&
+            outcome.byAI &&
+            (outcome.isChkobba || outcome.isElHaya)) {
+          final localeCode =
+              Localizations.maybeLocaleOf(context)?.languageCode ?? 'aeb';
+          final phrase =
+              outcome.isElHaya ? QuickPhraseId.hayyaLina : QuickPhraseId.saha;
+          quickService.triggerLocalQuickMessage(
+            senderId: sender.id,
+            senderName: sender.name,
+            phraseId: phrase,
+            languageCode: localeCode,
+            byAI: true,
+          );
+        }
+      });
     }
   }
 
@@ -724,53 +1177,104 @@ class _GameBoardPageState extends State<GameBoardPage> {
     }
     _lastHumanHandCount = currentHandCount;
 
-    // 2. Authoritative Chkobba & El Haya celebrations (from TurnOutcome)
+    // 2. Authoritative Chkobba & Hayya synchronized celebrations (from TurnOutcome)
     final outcome = gp.lastTurnOutcome;
+    final outcomeKey = outcome != null
+        ? '${outcome.sessionId}_${outcome.turnEpoch}'
+        : null;
     if (outcome != null &&
         outcome.sessionId == gp.activeSessionId &&
         (outcome.isChkobba || outcome.isElHaya) &&
-        outcome.turnEpoch != _lastCelebratedTurnEpoch &&
-        !_showChkobbaPopup &&
-        !gameState.isRoundOver &&
-        !gameState.isGameOver) {
-      _lastCelebratedTurnEpoch = outcome.turnEpoch;
-      final CelebrationType mode;
-      if (outcome.isChkobba && outcome.isElHaya) {
-        mode = CelebrationType.chkobbaAndElHaya;
-      } else if (outcome.isChkobba) {
-        mode = CelebrationType.chkobba;
-      } else {
-        mode = CelebrationType.elHaya;
+        outcomeKey != _lastCelebratedSessionTurnKey &&
+        !_isExiting) {
+      _lastCelebratedSessionTurnKey = outcomeKey;
+      final actorId = outcome.actorPlayerId.isNotEmpty
+          ? outcome.actorPlayerId
+          : (outcome.byAI ? gameState.players[1].id : gameState.players[0].id);
+      final actor = gameState.getPlayerById(actorId) ??
+          (outcome.byAI ? gameState.players[1] : gameState.players[0]);
+      final character = _mascotForPlayerId(actor.id, gameState);
+      final isPositiveForLocal = actor.id == gameState.players[0].id ||
+          (gameState.isTeamMode &&
+              gameState.players.length > 2 &&
+              actor.id == gameState.players[2].id);
+      final hayyaOrigin = _lastSevenDiamondsAlignment;
+
+      // Hold AI turn immediately so it waits for the celebration sequence
+      if (gameState.isPlaying) {
+        gp.pauseTurnTimer();
+        gp.setCelebrationHold(true);
       }
+
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && gp.isSessionActive && !_isExiting) {
-          _showChkobbaOverlay(isAI: outcome.byAI, mode: mode, gp: gp);
+        if (!mounted || !gp.isSessionActive || _isExiting) return;
+        if (outcome.isChkobba) {
+          _specialEvents.enqueue(
+            SpecialEventPayload(
+              eventId: '${outcomeKey}_chkobba',
+              kind: SpecialEventKind.chkobba,
+              character: character,
+              isPositiveForLocal: isPositiveForLocal,
+              actorName: actor.name,
+              playedCard: outcome.playedCard,
+              capturedCards: outcome.capturedCards,
+            ),
+          );
+        }
+        if (outcome.isElHaya) {
+          _specialEvents.enqueue(
+            SpecialEventPayload(
+              eventId: '${outcomeKey}_hayya',
+              kind: SpecialEventKind.hayya,
+              character: character,
+              isPositiveForLocal: isPositiveForLocal,
+              actorName: actor.name,
+              playedCard: outcome.playedCard,
+              capturedCards: outcome.capturedCards,
+              originAlignment: hayyaOrigin,
+            ),
+          );
         }
       });
     }
 
-    // 3. Round end scoreboard
-    if (gameState.isRoundOver && !_showingScoreBoard && !_roundEndScheduled) {
+    final pendingSpecialOutcome = outcome != null &&
+        outcome.sessionId == gp.activeSessionId &&
+        (outcome.isChkobba || outcome.isElHaya) &&
+        _specialEvents.isPlaying;
+
+    // 3. Round end scoreboard (waits for any active Hayya celebration to finish)
+    if (gameState.isRoundOver &&
+        !_showingScoreBoard &&
+        !_roundEndScheduled &&
+        !_specialEvents.isPlaying &&
+        !pendingSpecialOutcome) {
       _roundEndScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _roundEndScheduled = false;
         if (mounted &&
             !_showingScoreBoard &&
             !_isExiting &&
+            !_specialEvents.isPlaying &&
             gp.isSessionActive) {
           _showRoundEndScore(gp, isRed: isRed);
         }
       });
     }
 
-    // 4. Match end scoreboard
-    if (gameState.isGameOver && !_showingScoreBoard && !_gameEndScheduled) {
+    // 4. Match end scoreboard (waits for any active Hayya celebration to finish)
+    if (gameState.isGameOver &&
+        !_showingScoreBoard &&
+        !_gameEndScheduled &&
+        !_specialEvents.isPlaying &&
+        !pendingSpecialOutcome) {
       _gameEndScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _gameEndScheduled = false;
         if (mounted &&
             !_showingScoreBoard &&
             !_isExiting &&
+            !_specialEvents.isPlaying &&
             gp.isSessionActive) {
           _showGameEndDialog(gp, isRed: isRed);
         }
@@ -789,32 +1293,6 @@ class _GameBoardPageState extends State<GameBoardPage> {
     gp.resumeTurnTimer();
   }
 
-  void _showChkobbaOverlay({
-    required bool isAI,
-    required CelebrationType mode,
-    required GameProvider gp,
-  }) {
-    _chkobbaTimer?.cancel();
-    gp.pauseTurnTimer();
-    setState(() {
-      _showChkobbaPopup = true;
-      _isChkobbaAI = isAI;
-      _celebrationMode = mode;
-    });
-    _chkobbaTimer = Timer(const Duration(milliseconds: 2200), () {
-      _dismissChkobbaPopup();
-    });
-  }
-
-  void _dismissChkobbaPopup() {
-    _chkobbaTimer?.cancel();
-    _chkobbaTimer = null;
-    if (mounted && _showChkobbaPopup) {
-      setState(() => _showChkobbaPopup = false);
-      context.read<GameProvider>().resumeTurnTimer();
-    }
-  }
-
   void _showRoundEndScore(
     GameProvider gp, {
     required bool isRed,
@@ -824,8 +1302,18 @@ class _GameBoardPageState extends State<GameBoardPage> {
     _showingScoreBoard = true;
     gp.pauseTurnTimer();
 
+    if (_lastRoundBreakdownRecorded < gameState.roundNumber) {
+      _lastRoundBreakdownRecorded = gameState.roundNumber;
+      _completedRoundsHistory
+          .add(_scoreCalc.calculateProvisionalBreakdown(gameState));
+    }
+
     final human = gameState.players[0];
     final ai = gameState.players[1];
+    final humanTeam = gameState.isTeamMode ? gameState.teams[0] : null;
+    final opponentTeam = gameState.isTeamMode ? gameState.teams[1] : null;
+    final humanScore = humanTeam?.score ?? human.score;
+    final opponentScore = opponentTeam?.score ?? ai.score;
 
     showDialog<void>(
       context: context,
@@ -833,18 +1321,76 @@ class _GameBoardPageState extends State<GameBoardPage> {
       builder: (dialogContext) => RoundScoreBoard(
         humanPlayer: human,
         aiPlayer: ai,
+        humanTeam: humanTeam,
+        opponentTeam: opponentTeam,
         isGameEnd: false,
-        isHumanWinner: human.score >= ai.score,
+        isHumanWinner: humanScore >= opponentScore,
         isRedTheme: isRed,
         onContinue: () {
           Navigator.of(dialogContext).pop();
           if (!mounted || _isExiting) return;
           _showingScoreBoard = false;
-          _lastCelebratedTurnEpoch = -1;
+          _lastCelebratedSessionTurnKey = null;
           gp.startNextRound(waitForDealing: true);
         },
       ),
     );
+  }
+
+  Future<void> _recordMatchResultOnce(
+    GameProvider gp,
+    GameState gameState, {
+    required bool abandoned,
+  }) async {
+    final sessionKey =
+        'offline_${gp.activeSessionId ?? 0}_${_matchStartedAt?.millisecondsSinceEpoch ?? 0}';
+    if (_recordedMatchId == sessionKey) return;
+    _recordedMatchId = sessionKey;
+
+    try {
+      final statsService = context.read<StatisticsService>();
+      final human = gameState.players[0];
+      final ai = gameState.players[1];
+      final humanTeam = gameState.isTeamMode ? gameState.teams[0] : null;
+      final opponentTeam = gameState.isTeamMode ? gameState.teams[1] : null;
+      final pScore = humanTeam?.score ?? human.score;
+      final oScore = opponentTeam?.score ?? ai.score;
+      final isHumanWinner = gameState.isTeamMode
+          ? (humanTeam != null && humanTeam.id == gameState.winnerTeamId)
+          : (gameState.winnerPlayerId == human.id);
+
+      final roundBreak = _scoreCalc.calculateProvisionalBreakdown(gameState);
+      final sideA = roundBreak.sides.isNotEmpty ? roundBreak.sides[0] : null;
+
+      await statsService.recordMatchResult(
+        MatchResultRecord(
+          matchId: sessionKey,
+          source: 'offline',
+          mode: gameState.isTeamMode ? '2v2' : '1v1',
+          aiDifficulty: gp.aiDifficulty,
+          outcome: abandoned ? 'abandoned' : (isHumanWinner ? 'win' : 'loss'),
+          playerScore: pScore,
+          opponentScore: oScore,
+          targetScore: gameState.targetScore,
+          roundsPlayed: gameState.roundNumber,
+          cardsCaptured:
+              humanTeam?.totalCapturedCards ?? human.capturedCardCount,
+          chkobbas: humanTeam?.chkobbas ?? human.chkobbas,
+          hasElHaya: humanTeam?.hasSevenOfDiamonds ?? human.hasSevenOfDiamonds,
+          cartaPoints: sideA?.provisionalScore.carta ?? 0,
+          dinariPoints: sideA?.provisionalScore.dinari ?? 0,
+          elHayaPoints: sideA?.provisionalScore.sevenOfDiamonds ?? 0,
+          bermilaPoints: sideA?.provisionalScore.bermila ?? 0,
+          highestRoundScore: pScore,
+          durationSeconds: _matchStartedAt == null
+              ? 0
+              : DateTime.now().difference(_matchStartedAt!).inSeconds,
+          playedAt: DateTime.now(),
+        ),
+      );
+    } catch (_) {
+      // Widget tests without StatisticsService ignore recording.
+    }
   }
 
   void _showGameEndDialog(
@@ -856,25 +1402,21 @@ class _GameBoardPageState extends State<GameBoardPage> {
     _showingScoreBoard = true;
     gp.pauseTurnTimer();
 
+    if (_lastRoundBreakdownRecorded < gameState.roundNumber) {
+      _lastRoundBreakdownRecorded = gameState.roundNumber;
+      _completedRoundsHistory
+          .add(_scoreCalc.calculateProvisionalBreakdown(gameState));
+    }
+
     final human = gameState.players[0];
     final ai = gameState.players[1];
-    final isHumanWinner = gameState.winnerPlayerId == human.id;
+    final humanTeam = gameState.isTeamMode ? gameState.teams[0] : null;
+    final opponentTeam = gameState.isTeamMode ? gameState.teams[1] : null;
+    final isHumanWinner = gameState.isTeamMode
+        ? (humanTeam != null && humanTeam.id == gameState.winnerTeamId)
+        : (gameState.winnerPlayerId == human.id);
 
-    unawaited(
-      GameHistoryService.saveGameResult(
-        GameResult(
-          date: DateTime.now(),
-          humanScore: human.score,
-          aiScore: ai.score,
-          isHumanWinner: isHumanWinner,
-          humanChkobbas: human.chkobbas,
-          aiChkobbas: ai.chkobbas,
-          aiDifficulty: gp.aiDifficulty,
-          targetScore: gameState.targetScore,
-          roundsPlayed: gameState.roundNumber,
-        ),
-      ),
-    );
+    unawaited(_recordMatchResultOnce(gp, gameState, abandoned: false));
 
     showDialog<void>(
       context: context,
@@ -882,6 +1424,8 @@ class _GameBoardPageState extends State<GameBoardPage> {
       builder: (dialogContext) => RoundScoreBoard(
         humanPlayer: human,
         aiPlayer: ai,
+        humanTeam: humanTeam,
+        opponentTeam: opponentTeam,
         isGameEnd: true,
         isHumanWinner: isHumanWinner,
         isRedTheme: isRed,
@@ -889,7 +1433,9 @@ class _GameBoardPageState extends State<GameBoardPage> {
           Navigator.of(dialogContext).pop();
           if (!mounted || _isExiting) return;
           _showingScoreBoard = false;
-          _lastCelebratedTurnEpoch = -1;
+          _lastCelebratedSessionTurnKey = null;
+          _specialEvents.resetSessionHistory();
+          _clearSessionComms();
           unawaited(
             gp.playAgain(
               waitForDealing: true,
@@ -940,7 +1486,7 @@ class _GameBoardPageState extends State<GameBoardPage> {
               ),
               const SizedBox(height: 18),
               Text(
-                'Préparation de la table...',
+                context.l10n.loadingPreparingTable,
                 style: TextStyle(
                   color: isRed ? Colors.white70 : AppColors.grey800,
                   fontSize: 16,
@@ -966,66 +1512,37 @@ class _GameBoardPageState extends State<GameBoardPage> {
   Widget _buildTopBar({
     required GameState gameState,
     required GameProvider gp,
+    required ResolvedTableSeat? topSeat,
     required bool isRed,
-    required bool isCompact,
+    required GameplayLandscapeMetrics metrics,
+    required bool reactionsEnabled,
   }) {
-    final ai = gameState.players[1];
+    final l10n = context.l10n;
     final human = gameState.players[0];
     final hudBg =
-        isRed ? Colors.black.withAlpha(75) : Colors.white.withAlpha(225);
+        isRed ? Colors.black.withAlpha(82) : Colors.white.withAlpha(232);
     final hudText = isRed ? Colors.white : const Color(0xFF1E1016);
-    final hudMuted = isRed ? Colors.white60 : const Color(0xFF6B5861);
     final accent = isRed ? AppColors.gold : AppColors.primaryRed;
-    final hudBorder = isRed ? Colors.white12 : AppColors.primaryRed.withAlpha(35);
+    final hudBorder =
+        isRed ? Colors.white12 : AppColors.primaryRed.withAlpha(42);
+    final actionSize = metrics.isUltraCompact ? 28.0 : 32.0;
 
     return SizedBox(
-      height: isCompact ? 42 : 48,
+      height: metrics.topBarHeight,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: isCompact ? 8 : 14),
+        padding: EdgeInsets.symmetric(
+          horizontal: metrics.isUltraCompact ? 6 : 10,
+        ),
         child: Row(
           children: [
+            // Active turn status pill
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: hudBg,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: hudBorder),
+              constraints: BoxConstraints(
+                maxWidth: metrics.isUltraCompact ? 82 : 128,
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: gameState.isAITurn ? AppColors.gold : hudMuted,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Icon(Icons.smart_toy, color: accent, size: 14),
-                  const SizedBox(width: 5),
-                  Text(
-                    ai.name,
-                    style: TextStyle(
-                      color: hudText,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '🃏${ai.handSize}  📥${ai.capturedCardCount}',
-                    style: TextStyle(color: hudMuted, fontSize: 10.5),
-                  ),
-                ],
-              ),
-            ),
-            const Spacer(),
-            Container(
               padding: EdgeInsets.symmetric(
-                horizontal: isCompact ? 12 : 16,
-                vertical: 5,
+                horizontal: metrics.isUltraCompact ? 7 : 10,
+                vertical: metrics.isUltraCompact ? 3.5 : 4.5,
               ),
               decoration: BoxDecoration(
                 gradient: gameState.isHumanTurn
@@ -1036,73 +1553,98 @@ class _GameBoardPageState extends State<GameBoardPage> {
                       )
                     : null,
                 color: gameState.isHumanTurn ? null : hudBg,
-                borderRadius: BorderRadius.circular(16),
-                border: gameState.isHumanTurn
-                    ? null
-                    : Border.all(color: hudBorder),
+                borderRadius: BorderRadius.circular(15),
+                border:
+                    gameState.isHumanTurn ? null : Border.all(color: hudBorder),
               ),
               child: Text(
                 gp.isDealing
-                    ? 'Distribution...'
+                    ? l10n.commonLoading
                     : gameState.isHumanTurn
-                        ? 'Votre tour'
-                        : 'Tour IA...',
+                        ? l10n.gameYourTurn
+                        : gameState.isTeamMode
+                            ? gameState.currentPlayer.name
+                            : l10n.gameOpponentTurn,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: gameState.isHumanTurn ? Colors.white : hudText,
                   fontWeight: FontWeight.w800,
-                  fontSize: 11.5,
+                  fontSize: metrics.isUltraCompact ? 10.0 : 11.0,
                 ),
               ),
             ),
-            const Spacer(),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: hudBg,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: hudBorder),
+
+            SizedBox(width: metrics.isUltraCompact ? 4 : 8),
+
+            // Top seat (Opponent in 1v1, Teammate/Partner in 2v2)
+            if (topSeat != null)
+              Flexible(
+                flex: 3,
+                fit: FlexFit.loose,
+                child: Align(
+                  alignment: Alignment.center,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: TopPlayerSeatCapsule(
+                      key: _seatAnchors.keyFor(TableSeatPosition.top),
+                      seat: topSeat,
+                      isTeamMode: gameState.isTeamMode,
+                      isRedTheme: isRed,
+                      metrics: metrics,
+                      partnerTagLabel:
+                          gameState.isTeamMode ? l10n.gamePartnerLabel : null,
+                    ),
+                  ),
+                ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '${human.score}',
-                    style: TextStyle(
-                      fontSize: isCompact ? 15 : 17,
-                      fontWeight: FontWeight.w900,
-                      color: accent,
-                    ),
+
+            SizedBox(width: metrics.isUltraCompact ? 4 : 8),
+
+            // Tappable Live Score HUD
+            Flexible(
+              flex: 3,
+              fit: FlexFit.loose,
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: LiveScoreHud(
+                    gameState: gameState,
+                    isRedTheme: isRed,
+                    localPlayerId: human.id,
+                    completedRoundsHistory: _completedRoundsHistory,
                   ),
-                  Text(
-                    ' - ',
-                    style: TextStyle(color: hudMuted, fontSize: 13),
-                  ),
-                  Text(
-                    '${ai.score}',
-                    style: TextStyle(
-                      fontSize: isCompact ? 15 : 17,
-                      fontWeight: FontWeight.w900,
-                      color: hudText,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Icon(Icons.emoji_events, size: 12, color: accent),
-                  const SizedBox(width: 2),
-                  Text(
-                    '${gameState.targetScore}',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: accent,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
-            const SizedBox(width: 6),
+
+            if (reactionsEnabled) ...[
+              const SizedBox(width: 4),
+              SizedBox(
+                width: actionSize,
+                height: actionSize,
+                child: IconButton(
+                  key: const ValueKey('offline_reaction_button'),
+                  tooltip: l10n.termEmojiReactions,
+                  onPressed: () => _toggleCommsTab(CommsPopoverTab.reactions),
+                  icon: Icon(
+                    Icons.emoji_emotions_outlined,
+                    color: accent,
+                    size: metrics.isUltraCompact ? 17 : 19,
+                  ),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(width: 2),
             SizedBox(
-              width: 36,
-              height: 36,
+              width: actionSize,
+              height: actionSize,
               child: IconButton(
                 key: const ValueKey('audio_quick_controls_button'),
                 onPressed: _showAudioQuickControls,
@@ -1111,20 +1653,32 @@ class _GameBoardPageState extends State<GameBoardPage> {
                       ? Icons.volume_up_rounded
                       : Icons.volume_off_rounded,
                   color: hudText,
-                  size: 20,
+                  size: metrics.isUltraCompact ? 17 : 19,
                 ),
                 padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
               ),
             ),
             const SizedBox(width: 2),
             SizedBox(
-              width: 36,
-              height: 36,
+              width: actionSize,
+              height: actionSize,
               child: IconButton(
                 key: const ValueKey('exit_game_button'),
                 onPressed: _showExitConfirmation,
-                icon: Icon(Icons.close_rounded, color: hudText, size: 21),
+                icon: Icon(
+                  Icons.close_rounded,
+                  color: hudText,
+                  size: metrics.isUltraCompact ? 18 : 20,
+                ),
                 padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
               ),
             ),
           ],
@@ -1163,7 +1717,8 @@ class _GameBoardPageState extends State<GameBoardPage> {
                 children: [
                   Icon(Icons.tune_rounded, color: accent, size: 20),
                   const SizedBox(width: 8),
-                  Text('Audio & Voix', style: TextStyle(color: txt, fontSize: 16)),
+                  Text('Audio & Voix',
+                      style: TextStyle(color: txt, fontSize: 16)),
                 ],
               ),
               content: SizedBox(
@@ -1175,12 +1730,16 @@ class _GameBoardPageState extends State<GameBoardPage> {
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.music_note_rounded, color: accent, size: 18),
+                          Icon(Icons.music_note_rounded,
+                              color: accent, size: 18),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               'Musique (${(musicVolume * 100).round()}%)',
-                              style: TextStyle(color: txt, fontWeight: FontWeight.w700, fontSize: 13),
+                              style: TextStyle(
+                                  color: txt,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13),
                             ),
                           ),
                           Switch(
@@ -1212,12 +1771,16 @@ class _GameBoardPageState extends State<GameBoardPage> {
                       ),
                       Row(
                         children: [
-                          Icon(Icons.volume_up_rounded, color: accent, size: 18),
+                          Icon(Icons.volume_up_rounded,
+                              color: accent, size: 18),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               'Effets & Voix',
-                              style: TextStyle(color: txt, fontWeight: FontWeight.w700, fontSize: 13),
+                              style: TextStyle(
+                                  color: txt,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13),
                             ),
                           ),
                           Switch(
@@ -1233,7 +1796,10 @@ class _GameBoardPageState extends State<GameBoardPage> {
                       const SizedBox(height: 8),
                       Text(
                         'Voix Chkobba & El Haya',
-                        style: TextStyle(color: sub, fontSize: 11.5, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                            color: sub,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 6),
                       Row(
@@ -1246,7 +1812,8 @@ class _GameBoardPageState extends State<GameBoardPage> {
                               onSelected: (_) {
                                 setDialogState(() => voiceGender = 'male');
                                 _audioService.setVoiceGender('male');
-                                _audioService.playVoicePreview(genderOverride: 'male');
+                                _audioService.playVoicePreview(
+                                    genderOverride: 'male');
                               },
                             ),
                           ),
@@ -1259,7 +1826,8 @@ class _GameBoardPageState extends State<GameBoardPage> {
                               onSelected: (_) {
                                 setDialogState(() => voiceGender = 'female');
                                 _audioService.setVoiceGender('female');
-                                _audioService.playVoicePreview(genderOverride: 'female');
+                                _audioService.playVoicePreview(
+                                    genderOverride: 'female');
                               },
                             ),
                           ),
@@ -1297,7 +1865,7 @@ class _GameBoardPageState extends State<GameBoardPage> {
     required GameState gameState,
     required GameProvider gp,
     required bool isRed,
-    required bool isCompact,
+    required GameplayLandscapeMetrics metrics,
     required bool hideTableCards,
   }) {
     final tableCards = gameState.tableCards;
@@ -1323,122 +1891,98 @@ class _GameBoardPageState extends State<GameBoardPage> {
       },
       builder: (context, candidateData, _) {
         final isHoveringTarget = candidateData.isNotEmpty;
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final tableCardW = (constraints.maxWidth * 0.11).clamp(44.0, 62.0);
-            final tableCardH = tableCardW * 1.44;
+        return PolishedChkobbaTableSurface(
+          tableKey: _tableZoneKey,
+          isRedTheme: isRed,
+          borderColor: borderColor,
+          isDragHighlighted: isHoveringTarget || _isDraggingOverTable,
+          marginH: metrics.tableMarginH,
+          marginV: metrics.tableMarginV,
+          deckCount: gameState.deck.length,
+          isCompact: metrics.isUltraCompact || metrics.isCompact,
+          topBanner: dragged != null
+              ? _buildDragStatusPill(dragged, gp)
+              : (_feedbackHint != null
+                  ? _buildHintPill(_feedbackHint!, _feedbackColor)
+                  : null),
+          child: Center(
+            child: Opacity(
+              opacity: hideTableCards ? 0.0 : 1.0,
+              child: tableCards.isEmpty
+                  ? _buildEmptyTableHint()
+                  : Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: metrics.isUltraCompact ? 6 : 10,
+                        vertical: metrics.isUltraCompact ? 4 : 6,
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: (metrics.tableCardWidth *
+                                        (tableCards.length > 5
+                                            ? ((tableCards.length + 1) ~/ 2)
+                                            : tableCards.length.clamp(4, 5))) +
+                                    (metrics.tableCardSpacing * 6) +
+                                    8,
+                          ),
+                          child: Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: metrics.tableCardSpacing,
+                            runSpacing: metrics.tableCardSpacing,
+                            children: tableCards.map((card) {
+                              final isSelected = selectedCards.contains(card);
+                              final highlightColor = isSelected
+                                  ? (_draggingCard != null
+                                      ? (_dragGlowColor.value ?? AppColors.gold)
+                                      : AppColors.gold)
+                                  : null;
 
-            return Container(
-              key: _tableZoneKey,
-              margin: EdgeInsets.all(isCompact ? 5 : 8),
-              decoration: BoxDecoration(
-                gradient: const RadialGradient(
-                  center: Alignment.center,
-                  radius: 0.85,
-                  colors: [Color(0xFF1E6A26), Color(0xFF0E3E12)],
-                ),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: borderColor,
-                  width: (isHoveringTarget || _isDraggingOverTable) ? 3.5 : 4.0,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withAlpha(isRed ? 95 : 40),
-                    blurRadius: 12,
-                  ),
-                ],
-              ),
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: RepaintBoundary(
-                        child: CustomPaint(painter: _TablePatternPainter()),
+                              return GestureDetector(
+                                onTap: hideTableCards
+                                    ? null
+                                    : () {
+                                        _audioService.playButtonTap();
+                                        gp.toggleCardSelection(card);
+                                      },
+                                child: AnimatedContainer(
+                                  key: _keyForTableCard(card.id),
+                                  duration: const Duration(milliseconds: 140),
+                                  transform: Matrix4.translationValues(
+                                    0.0,
+                                    isSelected ? -6.0 : 0.0,
+                                    0.0,
+                                  ),
+                                  decoration: highlightColor != null
+                                      ? BoxDecoration(
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color:
+                                                  highlightColor.withAlpha(150),
+                                              blurRadius: 10,
+                                              spreadRadius: 1.5,
+                                            ),
+                                          ],
+                                        )
+                                      : null,
+                                  child: PlayingCardWidget(
+                                    card: card,
+                                    isSelectable: true,
+                                    isSelected: isSelected,
+                                    width: metrics.tableCardWidth,
+                                    height: metrics.tableCardHeight,
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-
-                  // Table cards
-                  Center(
-                    child: Opacity(
-                      opacity: hideTableCards ? 0.0 : 1.0,
-                      child: tableCards.isEmpty
-                          ? _buildEmptyTableHint()
-                          : Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              child: Wrap(
-                                alignment: WrapAlignment.center,
-                                spacing: isCompact ? 6 : 9,
-                                runSpacing: isCompact ? 6 : 9,
-                                children: tableCards.map((card) {
-                                  final isSelected =
-                                      selectedCards.contains(card);
-                                  final highlightColor = isSelected
-                                      ? (_draggingCard != null
-                                          ? (_dragGlowColor.value ??
-                                              AppColors.gold)
-                                          : AppColors.gold)
-                                      : null;
-
-                                  return GestureDetector(
-                                    onTap: hideTableCards
-                                        ? null
-                                        : () {
-                                            _audioService.playButtonTap();
-                                            gp.toggleCardSelection(card);
-                                          },
-                                    child: AnimatedContainer(
-                                      key: _keyForTableCard(card.id),
-                                      duration:
-                                          const Duration(milliseconds: 140),
-                                      transform: Matrix4.translationValues(
-                                        0.0,
-                                        isSelected ? -6.0 : 0.0,
-                                        0.0,
-                                      ),
-                                      decoration: highlightColor != null
-                                          ? BoxDecoration(
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                              boxShadow: [
-                                                BoxShadow(
-                                                  color: highlightColor
-                                                      .withAlpha(150),
-                                                  blurRadius: 10,
-                                                  spreadRadius: 1.5,
-                                                ),
-                                              ],
-                                            )
-                                          : null,
-                                      child: PlayingCardWidget(
-                                        card: card,
-                                        isSelectable: true,
-                                        isSelected: isSelected,
-                                        width: tableCardW,
-                                        height: tableCardH,
-                                      ),
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                    ),
-                  ),
-
-                  // Live drag selection badge OR feedback hint
-                  if (dragged != null)
-                    _buildDragStatusPill(dragged, gp)
-                  else if (_feedbackHint != null)
-                    _buildHintPill(_feedbackHint!, _feedbackColor),
-                ],
-              ),
-            );
-          },
+            ),
+          ),
         );
       },
     );
@@ -1458,8 +2002,7 @@ class _GameBoardPageState extends State<GameBoardPage> {
           ? 'Glissez sur les cartes à capturer (${dragged.value})'
           : 'Relâchez pour poser sur la table';
     } else if (isLegal) {
-      final sumExpr =
-          _dragSelectedTargets.map((c) => c.value).join(' + ');
+      final sumExpr = _dragSelectedTargets.map((c) => c.value).join(' + ');
       label = 'Capture valide : $sumExpr = ${dragged.value} ✓';
     } else {
       label = 'Sélection : $sum / ${dragged.value}';
@@ -1470,14 +2013,14 @@ class _GameBoardPageState extends State<GameBoardPage> {
 
   Widget _buildHintPill(String text, Color accent) {
     return Positioned(
-      top: 8,
+      top: 6,
       left: 12,
       right: 12,
       child: Center(
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
-            color: Colors.black.withAlpha(175),
+            color: Colors.black.withAlpha(180),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: accent, width: 1.2),
           ),
@@ -1485,7 +2028,7 @@ class _GameBoardPageState extends State<GameBoardPage> {
             text,
             style: TextStyle(
               color: accent,
-              fontSize: 11.5,
+              fontSize: 11.0,
               fontWeight: FontWeight.w800,
             ),
             textAlign: TextAlign.center,
@@ -1499,125 +2042,95 @@ class _GameBoardPageState extends State<GameBoardPage> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.touch_app, size: 36, color: Colors.white.withAlpha(45)),
+        Icon(Icons.touch_app, size: 32, color: Colors.white.withAlpha(45)),
         const SizedBox(height: 4),
         Text(
           'Table vide',
-          style: TextStyle(color: Colors.white.withAlpha(90), fontSize: 13),
+          style: TextStyle(color: Colors.white.withAlpha(90), fontSize: 12.5),
         ),
       ],
     );
   }
 
-  Widget _buildRightPanel({
+  Widget _buildBottomBar({
     required GameState gameState,
     required GameProvider gp,
+    required ResolvedTableSeat bottomSeat,
     required bool isRed,
-    required double width,
-    required bool isCompact,
+    required GameplayLandscapeMetrics metrics,
+    required bool reactionsEnabled,
+    required bool hideCards,
   }) {
-    final capturedCards = gameState.players[0].capturedCards;
-    final accent = isRed ? AppColors.gold : AppColors.primaryRed;
-    final boxBg =
-        isRed ? Colors.black.withAlpha(65) : Colors.white.withAlpha(225);
-    final boxBorder =
-        isRed ? AppColors.goldOpacity(0.3) : AppColors.primaryRedOpacity(0.28);
+    final humanPlayer = gameState.players[0];
+    final canPlay = gp.isSessionActive &&
+        gp.sessionPhase == GameSessionPhase.playing &&
+        humanPlayer.isCurrentTurn &&
+        !gp.isProcessing;
 
     return Container(
-      width: width,
+      height: metrics.bottomBarHeight,
       padding: EdgeInsets.symmetric(
-        vertical: isCompact ? 5 : 8,
-        horizontal: 4,
+        horizontal: metrics.isUltraCompact ? 5 : 10,
       ),
-      child: Column(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: isRed
+              ? [Colors.black.withAlpha(0), Colors.black.withAlpha(115)]
+              : [Colors.black.withAlpha(0), Colors.black.withAlpha(24)],
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          _buildTimerBadge(gp, isRed, isCompact),
-          SizedBox(height: isCompact ? 8 : 12),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: BottomPlayerSeatCapsule(
+              key: _seatAnchors.keyFor(TableSeatPosition.bottom),
+              seat: bottomSeat,
+              isTeamMode: gameState.isTeamMode,
+              isRedTheme: isRed,
+              metrics: metrics,
+              isTimerEnabled: gp.isTimerEnabled,
+              isTimerPaused: gp.isTimerPaused,
+              remainingSeconds: gp.remainingSeconds,
+            ),
+          ),
           Expanded(
-            child: RepaintBoundary(
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: boxBg,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: boxBorder),
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.bottomCenter,
+                child: AdaptiveFannedHand(
+                  cards: humanPlayer.hand,
+                  canPlay: canPlay,
+                  hideCards: hideCards,
+                  metrics: metrics,
+                  feedbackGlowColor: _dragGlowColor,
+                  onCardTap: (card) => unawaited(_handleHandCardTap(card, gp)),
+                  onDragStartCard: (c) => _onDragStarted(c, gp),
+                  onDragUpdateCard: (c, pos) => _onDragUpdate(c, pos, gp),
+                  onDragEndOrCanceled: () => _onDragEndOrCanceled(gp),
                 ),
-                child: Column(
-                  children: [
-                    Text(
-                      'Vos Cartes',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: isRed
-                            ? AppColors.goldOpacity(0.85)
-                            : const Color(0xFF5D4C55),
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      '${capturedCards.length}',
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Expanded(
-                      child: capturedCards.isEmpty
-                          ? Center(
-                              child: Icon(
-                                Icons.inventory_2_outlined,
-                                color: isRed ? Colors.white24 : Colors.black26,
-                                size: 20,
-                              ),
-                            )
-                          : SingleChildScrollView(
-                              child: Wrap(
-                                spacing: 2,
-                                runSpacing: 2,
-                                children: capturedCards.take(12).map((card) {
-                                  return Container(
-                                    width: 15,
-                                    height: 21,
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(2),
-                                      border: Border.all(
-                                        color: Colors.grey.shade400,
-                                        width: 0.5,
-                                      ),
-                                    ),
-                                    child: Center(
-                                      child: Text(
-                                        card.getSuitSymbol(),
-                                        style: TextStyle(
-                                          fontSize: 9.5,
-                                          color: (card.suit == GameConstants.hearts ||
-                                                  card.suit == GameConstants.diamonds)
-                                              ? Colors.red
-                                              : Colors.black,
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                    ),
-                    if (capturedCards.length > 12)
-                      Text(
-                        '+${capturedCards.length - 12}',
-                        style: TextStyle(
-                          color: isRed ? Colors.white60 : Colors.black54,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                  ],
-                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: ListenableBuilder(
+              listenable: _sessionChat,
+              builder: (_, __) => GameplayCommsLauncher(
+                activeTab: _activeCommsTab,
+                isRedTheme: isRed,
+                metrics: metrics,
+                reactionsEnabled: reactionsEnabled,
+                unreadChatCount: _sessionChat.unreadCount,
+                onToggleReactions: () =>
+                    _toggleCommsTab(CommsPopoverTab.reactions),
+                onToggleQuickPhrases: () =>
+                    _toggleCommsTab(CommsPopoverTab.quickPhrases),
+                onOpenMatchChat: () => _openOfflineMatchChat(gameState, isRed),
               ),
             ),
           ),
@@ -1625,152 +2138,4 @@ class _GameBoardPageState extends State<GameBoardPage> {
       ),
     );
   }
-
-  Widget _buildTimerBadge(GameProvider gp, bool isRed, bool isCompact) {
-    final size = isCompact ? 44.0 : 50.0;
-    if (!gp.isTimerEnabled) {
-      return Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: isRed ? Colors.black45 : Colors.white.withAlpha(225),
-          border: Border.all(
-            color: isRed ? Colors.white24 : AppColors.primaryRed.withAlpha(60),
-            width: 1.8,
-          ),
-        ),
-        child: Center(
-          child: Icon(
-            Icons.all_inclusive_rounded,
-            color: isRed ? AppColors.gold : AppColors.primaryRed,
-            size: 20,
-          ),
-        ),
-      );
-    }
-
-    final remaining = gp.remainingSeconds;
-    final Color timerColor;
-    if (gp.isTimerPaused || gp.gameState?.isHumanTurn != true) {
-      timerColor = isRed ? const Color(0xFF455A64) : const Color(0xFF78909C);
-    } else if (remaining <= 10) {
-      timerColor = const Color(0xFFD32F2F);
-    } else if (remaining <= 20) {
-      timerColor = const Color(0xFFEF6C00);
-    } else {
-      timerColor = const Color(0xFF00897B);
-    }
-
-    return Container(
-      key: const ValueKey('turn_timer_badge'),
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: timerColor,
-        border: Border.all(color: Colors.white30, width: 2),
-      ),
-      child: Center(
-        child: Text(
-          '$remaining',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: isCompact ? 15 : 17,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPlayerHand({
-    required GameState gameState,
-    required GameProvider gp,
-    required bool isRed,
-    required double height,
-    required bool hideCards,
-  }) {
-    final humanPlayer = gameState.players[0];
-    final canPlay =
-        gp.isSessionActive &&
-        gp.sessionPhase == GameSessionPhase.playing &&
-        humanPlayer.isCurrentTurn &&
-        !gp.isProcessing;
-    final cardH = (height - 14).clamp(66.0, 92.0);
-    final cardW = cardH * 0.68;
-
-    return Container(
-      height: height,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: isRed
-              ? [Colors.black.withAlpha(0), Colors.black.withAlpha(110)]
-              : [Colors.black.withAlpha(0), Colors.black.withAlpha(22)],
-        ),
-      ),
-      child: Center(
-        child: Opacity(
-          opacity: hideCards ? 0.0 : 1.0,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: humanPlayer.hand.asMap().entries.map((entry) {
-              final index = entry.key;
-              final card = entry.value;
-              final totalCards = humanPlayer.hand.length;
-              final angle = (index - (totalCards - 1) / 2) * 0.04;
-              final yOffset = (index - (totalCards - 1) / 2).abs() * 3.0;
-
-              return Transform(
-                transform: Matrix4.identity()
-                  ..rotateZ(angle)
-                  ..translateByDouble(0.0, yOffset, 0.0, 1.0),
-                alignment: Alignment.bottomCenter,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: DraggableCardWidget(
-                    key: ValueKey('hand_card_${card.id}'),
-                    card: card,
-                    isEnabled: canPlay && !hideCards,
-                    width: cardW,
-                    height: cardH,
-                    feedbackGlowColor: _dragGlowColor,
-                    onTap: canPlay && !hideCards
-                        ? () => unawaited(_handleHandCardTap(card, gp))
-                        : null,
-                    onDragStartCard: (c) => _onDragStarted(c, gp),
-                    onDragUpdateCard: (c, pos) => _onDragUpdate(c, pos, gp),
-                    onDragEndOrCanceled: () => _onDragEndOrCanceled(gp),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TablePatternPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = size.shortestSide * 0.35;
-
-    final paint = Paint()
-      ..color = Colors.white.withAlpha(10)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-
-    for (var i = 1; i <= 3; i++) {
-      canvas.drawCircle(center, radius * i * 0.4, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

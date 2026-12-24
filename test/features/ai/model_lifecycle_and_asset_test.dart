@@ -58,7 +58,8 @@ class _RecordingMockRunner implements ChkobbaModelRunner {
     }
     // Prefer higher card-capture gain index 150 consistently for deterministic tests
     return [
-      for (final vec in featureBatch) vec[149] * 5.0 + vec[154] * 3.0 + vec[150],
+      for (final vec in featureBatch)
+        vec[149] * 5.0 + vec[154] * 3.0 + vec[150],
     ];
   }
 
@@ -73,7 +74,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Model asset integrity and lifecycle management', () {
-    test('bundled TFLite asset exists and passes TFL3 FlatBuffer verification', () async {
+    test('bundled TFLite asset exists and passes TFL3 FlatBuffer verification',
+        () async {
       final result = await TfliteAssetVerifier.loadAndVerifyAsset(
         ChkobbaModelRunner.defaultModelAssetPath,
       );
@@ -85,8 +87,10 @@ void main() {
       expect(result.verification.byteLength, lessThan(500000));
     });
 
-    test('invalid or corrupt model bytes fail verification gracefully', () async {
-      final tooSmall = TfliteAssetVerifier.verifyBytes(Uint8List.fromList([1, 2, 3]));
+    test('invalid or corrupt model bytes fail verification gracefully',
+        () async {
+      final tooSmall =
+          TfliteAssetVerifier.verifyBytes(Uint8List.fromList([1, 2, 3]));
       expect(tooSmall.isValid, isFalse);
 
       final badMagic = Uint8List(128)..setRange(4, 8, 'JUNK'.codeUnits);
@@ -100,7 +104,9 @@ void main() {
       expect(missingAsset.bytes, isNull);
     });
 
-    test('AIPlayer loads model once, validates feature dimensions, falls back on NaN, and disposes cleanly', () async {
+    test(
+        'AIPlayer loads model once, validates feature dimensions, falls back on NaN, and disposes cleanly',
+        () async {
       final runner = _RecordingMockRunner();
       final ai = AIPlayer(
         difficulty: GameConstants.aiMedium,
@@ -160,7 +166,8 @@ void main() {
       expect(() => ai.selectMoveAsync(state), throwsStateError);
     });
 
-    test('failed model init degrades gracefully to legal tactical fallback', () async {
+    test('failed model init degrades gracefully to legal tactical fallback',
+        () async {
       final runner = _RecordingMockRunner(shouldFailInit: true);
       final ai = AIPlayer(
         difficulty: GameConstants.aiMedium,
@@ -196,7 +203,8 @@ void main() {
 
       final move = await ai.selectMoveAsync(state);
       expect(move.card, Card.fromRankAndSuit(5, GameConstants.hearts));
-      expect(move.captureCards, [Card.fromRankAndSuit(5, GameConstants.spades)]);
+      expect(
+          move.captureCards, [Card.fromRankAndSuit(5, GameConstants.spades)]);
     });
   });
 }

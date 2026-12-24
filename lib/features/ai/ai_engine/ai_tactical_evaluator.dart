@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../../core/constants/game_constants.dart';
 import '../../game/domain/entities/card.dart';
 import '../../game/domain/entities/game_state.dart';
 import 'ai_legal_move_generator.dart';
+import 'ai_personality.dart';
 import 'chkobba_feature_encoder.dart';
 import 'chkobba_model_runner.dart';
+import 'public_match_tracker.dart';
 
 /// Observable-only tactical evaluator & bounded determinized lookahead helper.
 ///
@@ -112,18 +115,41 @@ class AiTacticalEvaluator {
   static double tacticalScoreCandidate({
     required GameState state,
     required AiCandidateMove candidate,
+    bool useStrategicBoost = true,
   }) {
     final pIdx = state.currentPlayerIndex;
     final oppIdx = (pIdx + 1) % state.playerCount;
     final me = state.players[pIdx];
     final opp = state.players[oppIdx];
 
+    List<Card> myCaptured = me.capturedCards;
+    List<Card> oppCaptured = opp.capturedCards;
+    int myChk = me.chkobbas;
+    int oppChk = opp.chkobbas;
+    int myScore = me.score;
+    int oppScore = opp.score;
+
+    if (state.isTeamMode) {
+      final myTeam = state.getTeamForPlayer(me.id);
+      if (myTeam != null) {
+        final oppTeam = state.teams.firstWhere((t) => t.id != myTeam.id);
+        final mySynced = myTeam.syncFromPlayers(state.players);
+        final oppSynced = oppTeam.syncFromPlayers(state.players);
+        myCaptured = mySynced.capturedCards;
+        oppCaptured = oppSynced.capturedCards;
+        myChk = mySynced.chkobbas;
+        oppChk = oppSynced.chkobbas;
+        myScore = mySynced.score;
+        oppScore = oppSynced.score;
+      }
+    }
+
     return _tacticalScoreRaw(
       myHand: me.hand,
-      myCaptured: me.capturedCards,
-      oppCaptured: opp.capturedCards,
-      myChkobbas: me.chkobbas,
-      oppChkobbas: opp.chkobbas,
+      myCaptured: myCaptured,
+      oppCaptured: oppCaptured,
+      myChkobbas: myChk,
+      oppChkobbas: oppChk,
       tableCards: state.tableCards,
       allCapturedCards: [for (final p in state.players) ...p.capturedCards],
       totalHandCardsAllPlayers:
@@ -131,6 +157,10 @@ class AiTacticalEvaluator {
       oppHandSize: opp.hand.length,
       deckSize: state.deckSize,
       candidate: candidate,
+      myScore: myScore,
+      oppScore: oppScore,
+      targetScore: state.targetScore,
+      useStrategicBoost: useStrategicBoost,
     );
   }
 
@@ -146,6 +176,10 @@ class AiTacticalEvaluator {
     required int oppHandSize,
     required int deckSize,
     required AiCandidateMove candidate,
+    int myScore = 0,
+    int oppScore = 0,
+    int targetScore = GameConstants.defaultTargetScore,
+    bool useStrategicBoost = true,
   }) {
     final unseen = AiLegalMoveGenerator.observableUnseenCards(
       myHand: myHand,
@@ -197,7 +231,8 @@ class AiTacticalEvaluator {
         oppHandSize > 0 &&
         unseen.isNotEmpty) {
       final unseenMatch = math.max(0, 4 - seenByVal[postSum]);
-      final pSweep = _probOpponentSweeps(unseen.length, unseenMatch, oppHandSize);
+      final pSweep =
+          _probOpponentSweeps(unseen.length, unseenMatch, oppHandSize);
       var sweepCardBonus = 0.16 * postTable.length;
       if (postTable.any((c) => c.isSevenOfDiamonds)) {
         sweepCardBonus += 0.90;
@@ -227,7 +262,58 @@ class AiTacticalEvaluator {
     } else {
       if (played.isSevenOfDiamonds ||
           captured.any((c) => c.isSevenOfDiamonds)) {
-        tacticalAdj += 0.25;
+        tacticalAdj += 0.28;
+      }
+      if (useStrategicBoost) {
+        // Category saturation awareness: don't over-prioritize extra non-Bermila
+        // cards/diamonds once Carta (>=21) or Dinari (>=6) is already clinched.
+        final alreadyClinchedCarta = myCaptured.length >= 21;
+        final alreadyClinchedDinari =
+            myCaptured.where((c) => c.isDiamond).length >= 6;
+        final gainedList = <Card>[played, ...captured];
+        final gainedSevens = gainedList.where((c) => c.isSeven).length;
+        final gainedSixes = gainedList.where((c) => c.isSix).length;
+        final gainedDiamonds = gainedList.where((c) => c.isDiamond).length;
+
+        if (!alreadyClinchedCarta &&
+            myCaptured.length < 21 &&
+            postMyCaptured.length >= 21) {
+          tacticalAdj += 0.35; // Clinched Carta point!
+        }
+        if (!alreadyClinchedDinari &&
+            myCaptured.where((c) => c.isDiamond).length < 6 &&
+            postMyCaptured.where((c) => c.isDiamond).length >= 6) {
+          tacticalAdj += 0.32; // Clinched Dinari point!
+        }
+        if (gainedSevens > 0) {
+          tacticalAdj += 0.14 * gainedSevens;
+        }
+        if (gainedSixes > 0) {
+          tacticalAdj += 0.05 * gainedSixes;
+        }
+        if (alreadyClinchedDinari && gainedDiamonds > 0 && gainedSevens == 0) {
+          tacticalAdj -= 0.04 * gainedDiamonds;
+        }
+        if (alreadyClinchedCarta && gainedSevens == 0 && gainedDiamonds == 0) {
+          tacticalAdj -= 0.03;
+        }
+
+        // Score-gap urgency & target-score clinch awareness
+        final oppRemaining = targetScore - oppScore;
+        final myRemaining = targetScore - myScore;
+        final behindAndUrgent = oppRemaining <= 3 && oppScore >= myScore;
+        if (behindAndUrgent) {
+          if (candidate.isChkobba) tacticalAdj += 0.42;
+          if (played.isSevenOfDiamonds ||
+              captured.any((c) => c.isSevenOfDiamonds)) {
+            tacticalAdj += 0.25;
+          }
+          riskPenalty *= 1.18;
+        } else if (myRemaining <= 3) {
+          // Near finish line: value guaranteed points and avoid gifting swings
+          if (candidate.isChkobba) tacticalAdj += 0.30;
+          riskPenalty *= 1.12;
+        }
       }
     }
 
@@ -244,14 +330,11 @@ class AiTacticalEvaluator {
     required int determinizations,
     required math.Random random,
     int maxBudgetMs = 80,
+    bool useStrategicBoost = true,
+    bool enableExactEndgame = false,
+    AiPersonality personality = AiPersonality.respectful,
   }) async {
     if (legalMoves.length == 1) return legalMoves.first;
-
-    final nnPriors = await _scoreWithFallback(
-      state: state,
-      legalMoves: legalMoves,
-      modelRunner: modelRunner,
-    );
 
     final pIdx = state.currentPlayerIndex;
     final oppIdx = (pIdx + 1) % state.playerCount;
@@ -259,27 +342,80 @@ class AiTacticalEvaluator {
     final opp = state.players[oppIdx];
     final oppHandSize = opp.hand.length;
 
-    final allCaptured = [for (final p in state.players) ...p.capturedCards];
-    final unseenPool = AiLegalMoveGenerator.observableUnseenCards(
-      myHand: me.hand,
-      tableCards: state.tableCards,
-      allCapturedCards: allCaptured,
+    final tracker = PublicMatchTracker.fromObservableState(
+      state,
+      playerIndex: pIdx,
+    );
+    final unseenPool = tracker.unseenPool;
+
+    // Exact observable-only 1v1 endgame solver when deck is empty and opponent's
+    // remaining hand is 100% deterministically known from public card counting.
+    final exactKnown = state.deckSize == 0 &&
+        !state.isTeamMode &&
+        state.playerCount == 2 &&
+        oppHandSize > 0 &&
+        unseenPool.length == oppHandSize;
+
+    if (enableExactEndgame &&
+        exactKnown &&
+        (me.hand.length + oppHandSize) <= 6) {
+      final solved = _solveExact1v1Endgame(
+        state: state,
+        legalMoves: legalMoves,
+        myHand: me.hand,
+        oppHand:
+            unseenPool, // strictly reconstructed from unseen public complement!
+        tableCards: state.tableCards,
+        myCaptured: me.capturedCards,
+        oppCaptured: opp.capturedCards,
+        myChkobbas: me.chkobbas,
+        oppChkobbas: opp.chkobbas,
+        lastCapturerSide: state.lastCapturerPlayerId == me.id
+            ? 0
+            : (state.lastCapturerPlayerId == opp.id ? 1 : -1),
+        moveGenerator: moveGenerator,
+      );
+      if (solved != null) return solved;
+    }
+
+    final nnPriors = await _scoreWithFallback(
+      state: state,
+      legalMoves: legalMoves,
+      modelRunner: modelRunner,
+      useStrategicBoost: useStrategicBoost,
     );
 
     if (oppHandSize <= 0 || unseenPool.length < oppHandSize) {
-      return _argmaxCandidate(legalMoves, nnPriors);
+      return _argmaxCandidate(legalMoves, nnPriors, personality: personality);
     }
 
-    final exactKnown =
-        state.deckSize == 0 && unseenPool.length == oppHandSize;
+    final tacticalPriors = useStrategicBoost
+        ? <double>[
+            for (final mv in legalMoves)
+              tacticalScoreCandidate(
+                state: state,
+                candidate: mv,
+                useStrategicBoost: true,
+              ),
+          ]
+        : null;
+
     final nDet = exactKnown ? 1 : math.min(determinizations, 8);
     final sampledHands = <List<Card>>[];
     if (exactKnown) {
       sampledHands.add(unseenPool);
     } else {
       for (var d = 0; d < nDet; d++) {
-        final copy = List<Card>.from(unseenPool)..shuffle(random);
-        sampledHands.add(copy.take(oppHandSize).toList());
+        sampledHands.add(
+          _sampleWeightedHand(
+            unseenPool: unseenPool,
+            handSize: oppHandSize,
+            oppId: opp.id,
+            tracker: tracker,
+            random: random,
+            weighted: useStrategicBoost,
+          ),
+        );
       }
     }
 
@@ -288,11 +424,14 @@ class AiTacticalEvaluator {
     final remHandsAfter = totalHandsBefore - 1;
     final oppIsFinal = state.deckSize == 0 && remHandsAfter == 1;
 
-    // Collect batched opponent-reply features across candidates & determinizations
-    // under the computation budget so LiteRT runs once in ~1ms.
     final stopwatch = Stopwatch()..start();
     final batchFeatures = <Float32List>[];
-    final batchSlices = <({int candIdx, int sampleIdx, int count, List<double> fallbackScores})>[];
+    final batchSlices = <({
+      int candIdx,
+      int sampleIdx,
+      int count,
+      List<double> fallbackScores,
+    })>[];
 
     for (var ci = 0; ci < legalMoves.length; ci++) {
       if (stopwatch.elapsedMilliseconds >= maxBudgetMs) break;
@@ -339,15 +478,21 @@ class AiTacticalEvaluator {
               myChkobbas: opp.chkobbas,
               oppChkobbas: myChkAfter,
               tableCards: tableAfter,
-              allCapturedCards: [for (final pile in capturedByPlayerAfter) ...pile],
+              allCapturedCards: [
+                for (final pile in capturedByPlayerAfter) ...pile,
+              ],
               totalHandCardsAllPlayers: remHandsAfter,
               oppHandSize: myHandAfterLen,
               deckSize: state.deckSize,
               candidate: om,
+              myScore: opp.score,
+              oppScore: me.score,
+              targetScore: state.targetScore,
+              useStrategicBoost: useStrategicBoost,
             ),
         ];
 
-        if (modelRunner.isLoaded) {
+        if (modelRunner.isLoaded && !state.isTeamMode) {
           for (final om in oppMoves) {
             batchFeatures.add(
               ChkobbaFeatureEncoder.encodeObservable(
@@ -406,14 +551,245 @@ class AiTacticalEvaluator {
     }
 
     final finalScores = <double>[
-      for (var i = 0; i < legalMoves.length; i++)
-        oppPenaltiesCount[i] > 0
-            ? 0.55 * nnPriors[i] +
-                0.45 * (oppPenaltiesSum[i] / oppPenaltiesCount[i])
-            : nnPriors[i],
+      for (var i = 0; i < legalMoves.length; i++) ...[
+        () {
+          final prior = tacticalPriors != null
+              ? (0.72 * nnPriors[i] + 0.28 * tacticalPriors[i])
+              : nnPriors[i];
+          return oppPenaltiesCount[i] > 0
+              ? 0.55 * prior +
+                  0.45 * (oppPenaltiesSum[i] / oppPenaltiesCount[i])
+              : prior;
+        }(),
+      ],
     ];
 
-    return _argmaxCandidate(legalMoves, finalScores);
+    return _argmaxCandidate(legalMoves, finalScores, personality: personality);
+  }
+
+  static List<Card> _sampleWeightedHand({
+    required List<Card> unseenPool,
+    required int handSize,
+    required String oppId,
+    required PublicMatchTracker tracker,
+    required math.Random random,
+    required bool weighted,
+  }) {
+    if (!weighted || unseenPool.length <= handSize) {
+      final copy = List<Card>.from(unseenPool)..shuffle(random);
+      return copy.take(handSize).toList();
+    }
+    final remaining = List<Card>.from(unseenPool);
+    final chosen = <Card>[];
+    for (var k = 0; k < handSize && remaining.isNotEmpty; k++) {
+      var totalWeight = 0.0;
+      for (final c in remaining) {
+        totalWeight += tracker.samplingWeightForOpponent(oppId, c);
+      }
+      var pick = random.nextDouble() * totalWeight;
+      var chosenIdx = remaining.length - 1;
+      for (var i = 0; i < remaining.length; i++) {
+        pick -= tracker.samplingWeightForOpponent(oppId, remaining[i]);
+        if (pick <= 0) {
+          chosenIdx = i;
+          break;
+        }
+      }
+      chosen.add(remaining.removeAt(chosenIdx));
+    }
+    return chosen;
+  }
+
+  /// Exact minimax search for the final empty-deck 1v1 endgame (<= 6 plies).
+  /// Strictly uses [oppHand] reconstructed from observable `unseenPool`.
+  static AiCandidateMove? _solveExact1v1Endgame({
+    required GameState state,
+    required List<AiCandidateMove> legalMoves,
+    required List<Card> myHand,
+    required List<Card> oppHand,
+    required List<Card> tableCards,
+    required List<Card> myCaptured,
+    required List<Card> oppCaptured,
+    required int myChkobbas,
+    required int oppChkobbas,
+    required int lastCapturerSide, // 0 = AI, 1 = Opp, -1 = none
+    required AiLegalMoveGenerator moveGenerator,
+  }) {
+    double minimax({
+      required int turnSide, // 0 = AI, 1 = Opp
+      required List<Card> aiH,
+      required List<Card> opH,
+      required List<Card> tbl,
+      required List<Card> aiCap,
+      required List<Card> opCap,
+      required int aiChk,
+      required int opChk,
+      required int lastCap,
+    }) {
+      if (aiH.isEmpty && opH.isEmpty) {
+        final finalAiCap = lastCap == 0 ? [...aiCap, ...tbl] : aiCap;
+        final finalOpCap = lastCap == 1 ? [...opCap, ...tbl] : opCap;
+        return _exactRoundPointDiff(
+          aiCaptured: finalAiCap,
+          oppCaptured: finalOpCap,
+          aiChkobbas: aiChk,
+          oppChkobbas: opChk,
+        );
+      }
+      final activeHand = turnSide == 0 ? aiH : opH;
+      if (activeHand.isEmpty) {
+        return minimax(
+          turnSide: 1 - turnSide,
+          aiH: aiH,
+          opH: opH,
+          tbl: tbl,
+          aiCap: aiCap,
+          opCap: opCap,
+          aiChk: aiChk,
+          opChk: opChk,
+          lastCap: lastCap,
+        );
+      }
+
+      final isFinalCard = (aiH.length + opH.length) == 1;
+      final moves = moveGenerator.generate(
+        hand: activeHand,
+        tableCards: tbl,
+        isFinalMove: isFinalCard,
+      );
+
+      if (turnSide == 0) {
+        var best = -999.0;
+        for (final m in moves) {
+          final capIds = {for (final c in m.capturedCards) c.id};
+          final nextTbl = [
+            for (final c in tbl)
+              if (!capIds.contains(c.id)) c,
+            if (!m.isCapture) m.playedCard,
+          ];
+          final nextAiH = [
+            for (final c in aiH)
+              if (c.id != m.playedCard.id) c,
+          ];
+          final nextAiCap = m.isCapture
+              ? [...aiCap, m.playedCard, ...m.capturedCards]
+              : aiCap;
+          final val = minimax(
+            turnSide: 1,
+            aiH: nextAiH,
+            opH: opH,
+            tbl: nextTbl,
+            aiCap: nextAiCap,
+            opCap: opCap,
+            aiChk: aiChk + (m.isChkobba ? 1 : 0),
+            opChk: opChk,
+            lastCap: m.isCapture ? 0 : lastCap,
+          );
+          if (val > best) best = val;
+        }
+        return best;
+      } else {
+        var best = 999.0;
+        for (final m in moves) {
+          final capIds = {for (final c in m.capturedCards) c.id};
+          final nextTbl = [
+            for (final c in tbl)
+              if (!capIds.contains(c.id)) c,
+            if (!m.isCapture) m.playedCard,
+          ];
+          final nextOpH = [
+            for (final c in opH)
+              if (c.id != m.playedCard.id) c,
+          ];
+          final nextOpCap = m.isCapture
+              ? [...opCap, m.playedCard, ...m.capturedCards]
+              : opCap;
+          final val = minimax(
+            turnSide: 0,
+            aiH: aiH,
+            opH: nextOpH,
+            tbl: nextTbl,
+            aiCap: aiCap,
+            opCap: nextOpCap,
+            aiChk: aiChk,
+            opChk: opChk + (m.isChkobba ? 1 : 0),
+            lastCap: m.isCapture ? 1 : lastCap,
+          );
+          if (val < best) best = val;
+        }
+        return best;
+      }
+    }
+
+    var bestMove = legalMoves.first;
+    var bestScore = -999.0;
+    for (final m in legalMoves) {
+      final capIds = {for (final c in m.capturedCards) c.id};
+      final nextTbl = [
+        for (final c in tableCards)
+          if (!capIds.contains(c.id)) c,
+        if (!m.isCapture) m.playedCard,
+      ];
+      final nextAiH = [
+        for (final c in myHand)
+          if (c.id != m.playedCard.id) c,
+      ];
+      final nextAiCap = m.isCapture
+          ? [...myCaptured, m.playedCard, ...m.capturedCards]
+          : myCaptured;
+      final score = minimax(
+        turnSide: 1,
+        aiH: nextAiH,
+        opH: oppHand,
+        tbl: nextTbl,
+        aiCap: nextAiCap,
+        opCap: oppCaptured,
+        aiChk: myChkobbas + (m.isChkobba ? 1 : 0),
+        opChk: oppChkobbas,
+        lastCap: m.isCapture ? 0 : lastCapturerSide,
+      );
+      if (score > bestScore) {
+        bestScore = score;
+        bestMove = m;
+      }
+    }
+    return bestMove;
+  }
+
+  static double _exactRoundPointDiff({
+    required List<Card> aiCaptured,
+    required List<Card> oppCaptured,
+    required int aiChkobbas,
+    required int oppChkobbas,
+  }) {
+    var diff = (aiChkobbas - oppChkobbas).toDouble();
+    if (aiCaptured.length > oppCaptured.length) {
+      diff += 1.0;
+    } else if (oppCaptured.length > aiCaptured.length) {
+      diff -= 1.0;
+    }
+    final aiDia = aiCaptured.where((c) => c.isDiamond).length;
+    final opDia = oppCaptured.where((c) => c.isDiamond).length;
+    if (aiDia > opDia) {
+      diff += 1.0;
+    } else if (opDia > aiDia) {
+      diff -= 1.0;
+    }
+    if (aiCaptured.any((c) => c.isSevenOfDiamonds)) {
+      diff += 1.0;
+    } else if (oppCaptured.any((c) => c.isSevenOfDiamonds)) {
+      diff -= 1.0;
+    }
+    final ai7 = aiCaptured.where((c) => c.isSeven).length;
+    final op7 = oppCaptured.where((c) => c.isSeven).length;
+    final ai6 = aiCaptured.where((c) => c.isSix).length;
+    final op6 = oppCaptured.where((c) => c.isSix).length;
+    if (ai7 > op7 || (ai7 == op7 && ai6 > op6)) {
+      diff += 1.0;
+    } else if (op7 > ai7 || (op7 == ai7 && op6 > ai6)) {
+      diff -= 1.0;
+    }
+    return diff;
   }
 
   /// Synchronous 1-ply scoring path (using loaded runner if omitted, fallback otherwise).
@@ -421,6 +797,7 @@ class AiTacticalEvaluator {
     required GameState state,
     required List<AiCandidateMove> legalMoves,
     required ChkobbaModelRunner modelRunner,
+    bool useStrategicBoost = true,
   }) async {
     if (modelRunner.isLoaded) {
       try {
@@ -439,19 +816,37 @@ class AiTacticalEvaluator {
     }
     return [
       for (final mv in legalMoves)
-        tacticalScoreCandidate(state: state, candidate: mv),
+        tacticalScoreCandidate(
+          state: state,
+          candidate: mv,
+          useStrategicBoost: useStrategicBoost,
+        ),
     ];
   }
 
   static AiCandidateMove _argmaxCandidate(
     List<AiCandidateMove> legalMoves,
-    List<double> scores,
-  ) {
+    List<double> scores, {
+    AiPersonality personality = AiPersonality.respectful,
+  }) {
     var bestIdx = 0;
-    var bestVal = scores[0];
+    double effectiveScore(int i) {
+      final mv = legalMoves[i];
+      return scores[i] +
+          personality.styleTieBreakBias(
+            isChkobba: mv.isChkobba,
+            isMultiCapture: mv.capturedCards.length >= 2,
+            capturesDiamondOrSeven: mv.playedCard.isDiamond ||
+                mv.playedCard.isSeven ||
+                mv.capturedCards.any((c) => c.isDiamond || c.isSeven),
+          );
+    }
+
+    var bestVal = effectiveScore(0);
     for (var i = 1; i < legalMoves.length; i++) {
-      if (scores[i] > bestVal) {
-        bestVal = scores[i];
+      final s = effectiveScore(i);
+      if (s > bestVal) {
+        bestVal = s;
         bestIdx = i;
       }
     }

@@ -1,10 +1,12 @@
 // lib/features/game/domain/usecases/calculate_score_usecase.dart
 
+import '../entities/game_state.dart';
 import '../entities/player.dart';
+import '../entities/team.dart';
 import '../../../../core/constants/game_constants.dart';
 
 class CalculateScoreUseCase {
-  /// Calculate round scores for all players
+  /// Calculate round scores for all players (1v1 / free-for-all)
   RoundScores calculateRoundScores(List<Player> players) {
     final scores = <String, PlayerScore>{};
 
@@ -41,7 +43,8 @@ class CalculateScoreUseCase {
     // 7 of Diamonds
     final sevenOfDiamondsWinner = _findSevenOfDiamonds(players);
     if (sevenOfDiamondsWinner != null) {
-      scores[sevenOfDiamondsWinner.id] = scores[sevenOfDiamondsWinner.id]!.copyWith(
+      scores[sevenOfDiamondsWinner.id] =
+          scores[sevenOfDiamondsWinner.id]!.copyWith(
         sevenOfDiamonds: GameConstants.pointsForSevenOfDiamonds,
       );
     }
@@ -55,6 +58,105 @@ class CalculateScoreUseCase {
     }
 
     return RoundScores(playerScores: scores);
+  }
+
+  /// Calculate round scores for 2v2 teams by aggregating both partners' captures and chkobbas.
+  RoundScores calculateTeamRoundScores(List<Player> players, List<Team> teams) {
+    final virtualTeams = [
+      for (final team in teams)
+        Player(
+          id: team.id,
+          name: team.name,
+          type: PlayerType.human,
+          capturedCards: [
+            for (final member in team.players)
+              ...players
+                  .firstWhere((p) => p.id == member.id, orElse: () => member)
+                  .capturedCards,
+          ],
+          chkobbas: team.players.fold<int>(
+            0,
+            (sum, member) =>
+                sum +
+                players
+                    .firstWhere((p) => p.id == member.id, orElse: () => member)
+                    .chkobbas,
+          ),
+          score: team.score,
+        ),
+    ];
+    return calculateRoundScores(virtualTeams);
+  }
+
+  /// Check if a team has won a 2v2 game (>= targetScore and >= 2-point lead).
+  String? checkTeamWinner(List<Team> teams, int targetScore) {
+    final virtualTeams = [
+      for (final t in teams)
+        Player(
+          id: t.id,
+          name: t.name,
+          type: PlayerType.human,
+          score: t.score,
+        ),
+    ];
+    return checkWinner(virtualTeams, targetScore);
+  }
+
+  /// Compute live round tallies & provisional leaders without duplicating scoring logic.
+  ProvisionalRoundBreakdown calculateProvisionalBreakdown(GameState state) {
+    if (state.isTeamMode) {
+      final t0 = state.teams[0].syncFromPlayers(state.players);
+      final t1 = state.teams[1].syncFromPlayers(state.players);
+      final virtualPlayers = [
+        Player(
+          id: t0.id,
+          name: t0.name,
+          type: PlayerType.human,
+          capturedCards: t0.capturedCards,
+          chkobbas: t0.chkobbas,
+          score: t0.score,
+        ),
+        Player(
+          id: t1.id,
+          name: t1.name,
+          type: PlayerType.human,
+          capturedCards: t1.capturedCards,
+          chkobbas: t1.chkobbas,
+          score: t1.score,
+        ),
+      ];
+      return _buildProvisionalFromEntities(state, virtualPlayers);
+    }
+    return _buildProvisionalFromEntities(state, state.players);
+  }
+
+  ProvisionalRoundBreakdown _buildProvisionalFromEntities(
+    GameState state,
+    List<Player> sides,
+  ) {
+    final roundScores = calculateRoundScores(sides);
+    final entries = <ProvisionalSideStats>[
+      for (final side in sides)
+        ProvisionalSideStats(
+          sideId: side.id,
+          sideName: side.name,
+          confirmedScore: side.score,
+          capturedCount: side.capturedCardCount,
+          diamondsCount: side.diamondCount,
+          hasSevenOfDiamonds: side.hasSevenOfDiamonds,
+          sevensCount: side.sevenCount,
+          sixesCount: side.sixCount,
+          chkobbasCount: side.chkobbas,
+          provisionalScore: roundScores.getPlayerScore(side.id)!,
+        ),
+    ];
+    return ProvisionalRoundBreakdown(
+      roundNumber: state.roundNumber,
+      targetScore: state.targetScore,
+      isConfirmed: state.isRoundOver || state.isGameOver,
+      isTeamMode: state.isTeamMode,
+      sides: entries,
+    );
   }
 
   /// Check if any player has won the game
@@ -198,4 +300,46 @@ class PlayerScore {
       chkobba: chkobba ?? this.chkobba,
     );
   }
+}
+
+class ProvisionalSideStats {
+  final String sideId;
+  final String sideName;
+  final int confirmedScore;
+  final int capturedCount;
+  final int diamondsCount;
+  final bool hasSevenOfDiamonds;
+  final int sevensCount;
+  final int sixesCount;
+  final int chkobbasCount;
+  final PlayerScore provisionalScore;
+
+  const ProvisionalSideStats({
+    required this.sideId,
+    required this.sideName,
+    required this.confirmedScore,
+    required this.capturedCount,
+    required this.diamondsCount,
+    required this.hasSevenOfDiamonds,
+    required this.sevensCount,
+    required this.sixesCount,
+    required this.chkobbasCount,
+    required this.provisionalScore,
+  });
+}
+
+class ProvisionalRoundBreakdown {
+  final int roundNumber;
+  final int targetScore;
+  final bool isConfirmed;
+  final bool isTeamMode;
+  final List<ProvisionalSideStats> sides;
+
+  const ProvisionalRoundBreakdown({
+    required this.roundNumber,
+    required this.targetScore,
+    required this.isConfirmed,
+    required this.isTeamMode,
+    required this.sides,
+  });
 }

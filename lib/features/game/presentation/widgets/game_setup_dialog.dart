@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/constants/game_constants.dart';
+import '../../../../core/localization/app_localization_config.dart';
+import '../../../../core/services/app_settings_provider.dart';
 import '../../../../core/services/audio_service.dart';
 import '../../../../core/services/profile_service.dart';
 import '../../../../core/theme/theme_provider.dart';
@@ -138,10 +140,12 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
   static const String _prefScoreKey = 'setup_target_score';
   static const String _prefDiffKey = 'setup_ai_difficulty';
   static const String _prefTimerKey = 'setup_turn_timer';
+  static const String _prefTeamModeKey = 'setup_team_mode';
 
   int _score = GameConstants.defaultTargetScore;
   String _difficulty = GameConstants.aiMedium;
   int _turnTimeoutSeconds = GameConstants.turnTimeout;
+  bool _isTeamMode = false;
   final TextEditingController _nameCtrl = TextEditingController(text: 'Joueur');
   final AudioService _audio = AudioService();
 
@@ -167,12 +171,20 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
   Future<void> _loadSavedPrefs() async {
     final profileName = _readProfileDisplayName();
     try {
+      final appSettings = context.read<AppSettingsProvider>();
+      _difficulty = appSettings.defaultAiDifficulty;
+      _turnTimeoutSeconds = appSettings.effectiveTimeoutSeconds;
+    } catch (_) {
+      // Isolated widget tests may mount without AppSettingsProvider.
+    }
+    try {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       final savedName = prefs.getString(_prefNameKey);
       final savedScore = prefs.getInt(_prefScoreKey);
       final savedDiff = prefs.getString(_prefDiffKey);
       final savedTimer = prefs.getInt(_prefTimerKey);
+      final savedTeam = prefs.getBool(_prefTeamModeKey);
 
       setState(() {
         if (savedName != null &&
@@ -190,6 +202,9 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
         }
         if (savedTimer != null && _timers.any((t) => t.seconds == savedTimer)) {
           _turnTimeoutSeconds = savedTimer;
+        }
+        if (savedTeam != null) {
+          _isTeamMode = savedTeam;
         }
       });
     } catch (_) {
@@ -219,6 +234,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
         prefs.setInt(_prefScoreKey, _score),
         prefs.setString(_prefDiffKey, _difficulty),
         prefs.setInt(_prefTimerKey, _turnTimeoutSeconds),
+        prefs.setBool(_prefTeamModeKey, _isTeamMode),
       ]);
     } catch (_) {}
 
@@ -226,21 +242,38 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
     Navigator.pop(
       context,
       GameConfig(
-        playerCount: 2,
+        playerCount: _isTeamMode ? 4 : 2,
         targetScore: _score,
         aiDifficulty: _difficulty,
         playerName: playerName,
-        isTeamMode: false,
+        isTeamMode: _isTeamMode,
         turnTimeoutSeconds: _turnTimeoutSeconds,
       ),
     );
   }
 
+  String _localizedDiffLabel(BuildContext context, String id) {
+    final l10n = context.l10n;
+    switch (id) {
+      case GameConstants.aiEasy:
+        return l10n.settingsDifficultyEasy;
+      case GameConstants.aiMedium:
+        return l10n.settingsDifficultyMedium;
+      case GameConstants.aiHard:
+        return l10n.settingsDifficultyHard;
+      case GameConstants.aiExpert:
+        return l10n.settingsDifficultyExpert;
+      default:
+        return id;
+    }
+  }
+
   _DifficultyOption get _selectedDifficulty =>
       _difficulties.firstWhere((d) => d.id == _difficulty);
 
-  String get _timerBadgeText =>
-      _turnTimeoutSeconds == 0 ? 'Sans chrono' : '${_turnTimeoutSeconds}s';
+  String _timerBadgeTextFor(BuildContext context) => _turnTimeoutSeconds == 0
+      ? context.l10n.setupTimerOff
+      : context.l10n.settingsTimerSeconds(_turnTimeoutSeconds);
 
   @override
   Widget build(BuildContext context) {
@@ -260,9 +293,11 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final compactH = constraints.maxHeight < 370;
-                  final horizontalPad = constraints.maxWidth < 680 ? 12.0 : 20.0;
+                  final horizontalPad =
+                      constraints.maxWidth < 680 ? 12.0 : 20.0;
                   final twoColumns = constraints.maxWidth >= 560;
-                  final needsScroll = !twoColumns || constraints.maxHeight < 325;
+                  final needsScroll =
+                      !twoColumns || constraints.maxHeight < 325;
 
                   return Padding(
                     padding: EdgeInsets.fromLTRB(
@@ -305,9 +340,8 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
   }
 
   Widget _buildBackgroundAccents(bool isRed) {
-    final symbolColor = isRed
-        ? Colors.white.withAlpha(18)
-        : AppColors.primaryRed.withAlpha(16);
+    final symbolColor =
+        isRed ? Colors.white.withAlpha(18) : AppColors.primaryRed.withAlpha(16);
     return IgnorePointer(
       child: Stack(
         children: [
@@ -336,9 +370,8 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
     final titleColor = isRed ? AppColors.white : AppColors.grey900;
     final accent = isRed ? AppColors.gold : AppColors.primaryRed;
     final pillBg = isRed ? Colors.white.withAlpha(24) : AppColors.white;
-    final pillBorder = isRed
-        ? Colors.white.withAlpha(65)
-        : AppColors.primaryRed.withAlpha(45);
+    final pillBorder =
+        isRed ? Colors.white.withAlpha(65) : AppColors.primaryRed.withAlpha(45);
 
     return Row(
       children: [
@@ -367,7 +400,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
                         : const [AppColors.primaryRed, AppColors.gold],
                   ).createShader(bounds),
                   child: Text(
-                    'NOUVELLE PARTIE',
+                    context.l10n.setupTitle,
                     style: TextStyle(
                       fontSize: compact ? 18 : 21,
                       fontWeight: FontWeight.w900,
@@ -381,7 +414,8 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
               ),
               const SizedBox(width: 10),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
                   color: pillBg,
                   borderRadius: BorderRadius.circular(14),
@@ -393,7 +427,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
                     Icon(Icons.sports_esports_rounded, size: 13, color: accent),
                     const SizedBox(width: 5),
                     Text(
-                      '1 VS 1 • 40 cartes',
+                      '${_isTeamMode ? context.l10n.setupMode2v2 : context.l10n.setupMode1v1} • 40',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
@@ -430,12 +464,12 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
   }) {
     final leftCard = _buildGlassPanel(
       isRed: isRed,
-      padding: EdgeInsets.all(compactH ? 10 : 12),
+      padding: EdgeInsets.all(compactH ? 8 : 12),
       child: _buildLeftPanel(isRed: isRed, compact: compactH),
     );
     final rightCard = _buildGlassPanel(
       isRed: isRed,
-      padding: EdgeInsets.all(compactH ? 10 : 12),
+      padding: EdgeInsets.all(compactH ? 8 : 12),
       child: _buildRightPanel(
         isRed: isRed,
         compact: compactH,
@@ -499,6 +533,21 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
     );
   }
 
+  Widget _wrapBoundedScrollable(Widget child) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (!constraints.hasBoundedHeight) return child;
+        return SingleChildScrollView(
+          physics: const ClampingScrollPhysics(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildLeftPanel({required bool isRed, required bool compact}) {
     final accent = isRed ? AppColors.gold : AppColors.primaryRed;
     final txt = isRed ? AppColors.white : AppColors.grey900;
@@ -507,7 +556,8 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
     final tileBorder = isRed ? Colors.white.withAlpha(42) : AppColors.grey300;
     final onSelected = isRed ? AppColors.darkRed : AppColors.white;
 
-    return Column(
+    final l10n = context.l10n;
+    final column = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -516,8 +566,61 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _SectionHeader(
+              icon: Icons.groups_rounded,
+              label: l10n.setupModeLabel,
+              color: accent,
+            ),
+            SizedBox(height: compact ? 4 : 6),
+            Row(
+              children: [
+                Expanded(
+                  child: _ThemeOptionPill(
+                    key: const ValueKey('mode_1v1'),
+                    title: l10n.setupMode1v1,
+                    subTitle: l10n.termPlayer,
+                    selected: !_isTeamMode,
+                    isRedTheme: isRed,
+                    tileBg: tileBg,
+                    tileBorder: tileBorder,
+                    txt: txt,
+                    sub: sub,
+                    onSelected: onSelected,
+                    onTap: () {
+                      _tap();
+                      setState(() => _isTeamMode = false);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _ThemeOptionPill(
+                    key: const ValueKey('mode_2v2'),
+                    title: l10n.setupMode2v2,
+                    subTitle: l10n.gamePartnerLabel,
+                    selected: _isTeamMode,
+                    isRedTheme: isRed,
+                    tileBg: tileBg,
+                    tileBorder: tileBorder,
+                    txt: txt,
+                    sub: sub,
+                    onSelected: onSelected,
+                    onTap: () {
+                      _tap();
+                      setState(() => _isTeamMode = true);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        SizedBox(height: compact ? 6 : 8),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SectionHeader(
               icon: Icons.person_rounded,
-              label: 'JOUEUR',
+              label: l10n.setupPlayerLabel,
               color: accent,
             ),
             SizedBox(height: compact ? 4 : 6),
@@ -542,7 +645,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
                         color: txt,
                       ),
                       decoration: InputDecoration(
-                        hintText: 'Votre pseudo...',
+                        hintText: l10n.setupPlayerHint,
                         hintStyle: TextStyle(color: sub, fontSize: 12.5),
                         border: InputBorder.none,
                         isDense: true,
@@ -556,13 +659,13 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
             ),
           ],
         ),
-        SizedBox(height: compact ? 8 : 10),
+        SizedBox(height: compact ? 6 : 8),
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _SectionHeader(
               icon: Icons.emoji_events_rounded,
-              label: 'SCORE CIBLE',
+              label: l10n.setupTargetLabel,
               color: accent,
             ),
             SizedBox(height: compact ? 4 : 6),
@@ -576,7 +679,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
                     child: _ThemeOptionPill(
                       key: ValueKey('score_$scoreValue'),
                       title: '$scoreValue',
-                      subTitle: 'points',
+                      subTitle: l10n.termScore,
                       selected: _score == scoreValue,
                       isRedTheme: isRed,
                       tileBg: tileBg,
@@ -595,13 +698,13 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
             ),
           ],
         ),
-        SizedBox(height: compact ? 8 : 10),
+        SizedBox(height: compact ? 6 : 8),
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _SectionHeader(
               icon: Icons.timer_outlined,
-              label: 'CHRONOMÈTRE PAR TOUR',
+              label: l10n.setupTimerLabel,
               color: accent,
             ),
             SizedBox(height: compact ? 4 : 6),
@@ -614,7 +717,9 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
                     ),
                     child: _ThemeOptionPill(
                       key: ValueKey('timer_${option.seconds}'),
-                      title: option.label,
+                      title: option.seconds == 0
+                          ? l10n.setupTimerOff
+                          : l10n.settingsTimerSeconds(option.seconds),
                       subTitle: option.subLabel,
                       selected: _turnTimeoutSeconds == option.seconds,
                       isRedTheme: isRed,
@@ -636,6 +741,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
         ),
       ],
     );
+    return _wrapBoundedScrollable(column);
   }
 
   Widget _buildRightPanel({
@@ -655,7 +761,13 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
         children: [
           Expanded(
             child: _DiffCardTile(
-              option: left,
+              option: _DifficultyOption(
+                id: left.id,
+                emoji: left.emoji,
+                label: _localizedDiffLabel(context, left.id),
+                tag: left.tag,
+                description: left.description,
+              ),
               selected: _difficulty == left.id,
               isRedTheme: isRed,
               tileBg: tileBg,
@@ -672,7 +784,13 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: _DiffCardTile(
-              option: right,
+              option: _DifficultyOption(
+                id: right.id,
+                emoji: right.emoji,
+                label: _localizedDiffLabel(context, right.id),
+                tag: right.tag,
+                description: right.description,
+              ),
               selected: _difficulty == right.id,
               isRedTheme: isRed,
               tileBg: tileBg,
@@ -690,8 +808,8 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
       );
     }
 
-    return Column(
-      mainAxisSize: expandToFill ? MainAxisSize.max : MainAxisSize.min,
+    final column = Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -700,7 +818,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
           children: [
             _SectionHeader(
               icon: Icons.psychology_rounded,
-              label: 'DIFFICULTÉ IA',
+              label: context.l10n.setupDifficultyLabel,
               color: accent,
             ),
             SizedBox(height: compact ? 4 : 6),
@@ -742,6 +860,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
         _buildLaunchButton(isRed: isRed, onSelected: onSelected),
       ],
     );
+    return expandToFill ? _wrapBoundedScrollable(column) : column;
   }
 
   Widget _buildLaunchButton({
@@ -779,7 +898,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  'JOUER • ${_selectedDifficulty.label.toUpperCase()} • $_score PTS • $_timerBadgeText',
+                  '${context.l10n.setupStartButton} • ${_localizedDiffLabel(context, _selectedDifficulty.id).toUpperCase()} • $_score • ${_timerBadgeTextFor(context)}',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w900,

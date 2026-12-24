@@ -92,7 +92,9 @@ void main() {
       expect(capture.isValid(), isTrue);
     });
 
-    test('single-match priority rejects sum combinations and hides them from options', () {
+    test(
+        'single-match priority rejects sum combinations and hides them from options',
+        () {
       final played = card(7, GameConstants.hearts);
       final singleSeven = card(7, GameConstants.clubs);
       final four = card(4, GameConstants.diamonds);
@@ -144,9 +146,13 @@ void main() {
       );
     });
 
-    test('mandatory capture rejects empty drop when any legal capture exists', () {
+    test('mandatory capture rejects empty drop when any legal capture exists',
+        () {
       final playedWithSingle = card(5, GameConstants.hearts);
-      final tableWithSingle = [card(5, GameConstants.clubs), card(2, GameConstants.spades)];
+      final tableWithSingle = [
+        card(5, GameConstants.clubs),
+        card(2, GameConstants.spades)
+      ];
 
       expect(
         validateCapture.isValidCapture(
@@ -169,7 +175,10 @@ void main() {
       );
 
       final playedWithSum = card(6, GameConstants.hearts);
-      final tableWithSum = [card(4, GameConstants.clubs), card(2, GameConstants.spades)];
+      final tableWithSum = [
+        card(4, GameConstants.clubs),
+        card(2, GameConstants.spades)
+      ];
 
       expect(
         validateCapture.isValidCapture(
@@ -183,7 +192,10 @@ void main() {
 
     test('no-capture drop is valid only when no legal capture exists', () {
       final played = card(5, GameConstants.hearts);
-      final table = [card(2, GameConstants.clubs), card(2, GameConstants.diamonds)];
+      final table = [
+        card(2, GameConstants.clubs),
+        card(2, GameConstants.diamonds)
+      ];
 
       final options = validateCapture.findPossibleCaptures(
         playedCard: played,
@@ -218,7 +230,9 @@ void main() {
       expect(drop.isValid(), isTrue);
     });
 
-    test('rejects duplicate selected cards, off-table cards, and non-hand played cards', () {
+    test(
+        'rejects duplicate selected cards, off-table cards, and non-hand played cards',
+        () {
       final twoHearts = card(2, GameConstants.hearts);
       final threeClubs = card(3, GameConstants.clubs);
       final fourSpades = card(4, GameConstants.spades);
@@ -273,7 +287,10 @@ void main() {
 
       final dupFour = Capture.sum(
         playedCard: card(4, GameConstants.hearts),
-        capturedCards: [card(2, GameConstants.clubs), card(2, GameConstants.clubs)],
+        capturedCards: [
+          card(2, GameConstants.clubs),
+          card(2, GameConstants.clubs)
+        ],
         playerId: 'p1',
         isChkobba: false,
       );
@@ -345,7 +362,9 @@ void main() {
       }
     });
 
-    test('Chkobba awarded on non-final full table sweep and suppressed on final move or partial capture', () {
+    test(
+        'Chkobba awarded on non-final full table sweep and suppressed on final move or partial capture',
+        () {
       final played = card(7, GameConstants.spades);
       final t1 = card(4, GameConstants.hearts);
       final t2 = card(3, GameConstants.clubs);

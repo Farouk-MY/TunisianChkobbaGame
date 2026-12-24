@@ -85,7 +85,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('AudioService scene transitions, SFX pooling & lifecycle', () {
-    test('rapid Lobby -> Game -> Lobby serialized transition leaves only lobby music active', () async {
+    test(
+        'rapid Lobby -> Game -> Lobby serialized transition leaves only lobby music active',
+        () async {
       final music = _FakeAudioPlayerAdapter();
       final sfx = List.generate(3, (_) => _FakeAudioPlayerAdapter());
       final audio = AudioService.forTesting(
@@ -116,7 +118,9 @@ void main() {
       audio.dispose();
     });
 
-    test('exit from game stops game music & SFX immediately without leaking into lobby', () async {
+    test(
+        'exit from game stops game music & SFX immediately without leaking into lobby',
+        () async {
       final music = _FakeAudioPlayerAdapter();
       final sfx = List.generate(3, (_) => _FakeAudioPlayerAdapter());
       final audio = AudioService.forTesting(
@@ -141,12 +145,14 @@ void main() {
       expect(sfx[0].calls, contains('stop'));
 
       // Game SFX called while in lobby must be ignored completely
-      final sfxCountBefore = sfx.fold<int>(0, (sum, p) => sum + p.playedAssets.length);
+      final sfxCountBefore =
+          sfx.fold<int>(0, (sum, p) => sum + p.playedAssets.length);
       await audio.playCardPlace();
       await audio.playCardCapture();
       await audio.playChkobba();
       await audio.flushSfxQueueForTesting();
-      final sfxCountAfter = sfx.fold<int>(0, (sum, p) => sum + p.playedAssets.length);
+      final sfxCountAfter =
+          sfx.fold<int>(0, (sum, p) => sum + p.playedAssets.length);
       expect(sfxCountAfter, sfxCountBefore);
 
       // stopGameAudio when in game stops playback and clears scene
@@ -158,7 +164,9 @@ void main() {
       audio.dispose();
     });
 
-    test('hung SFX playback times out safely without blocking subsequent pooled SFX', () async {
+    test(
+        'hung SFX playback times out safely without blocking subsequent pooled SFX',
+        () async {
       final music = _FakeAudioPlayerAdapter();
       final sfx = List.generate(3, (_) => _FakeAudioPlayerAdapter());
       final audio = AudioService.forTesting(
@@ -179,26 +187,27 @@ void main() {
 
       await audio.flushSfxQueueForTesting();
       expect(sfx[1].playedAssets, ['audio/card_capture.mp3']);
-      expect(sfx[2].playedAssets, ['audio/chkobba_man.mp3']);
+      expect(sfx[2].playedAssets, ['audio/chkoba_man.mp3']);
 
       // Switching voice gender routes Chkobba & El Haya to female clips
       audio.setVoiceGender('female');
       await audio.playChkobba();
       await audio.playElHaya();
       await audio.flushSfxQueueForTesting();
-      expect(sfx[0].playedAssets, contains('audio/chkobba_woman.mp3'));
-      expect(sfx[1].playedAssets, contains('audio/haya_woman.mp3'));
+      expect(sfx[0].playedAssets, contains('audio/chkoba_women.mp3'));
+      expect(sfx[1].playedAssets, contains('audio/Haya_women.mp3'));
 
       // Switching back to male routes El Haya to male clip
       audio.setVoiceGender('male');
       await audio.playElHaya();
       await audio.flushSfxQueueForTesting();
-      expect(sfx[2].playedAssets, contains('audio/haya_man.mp3'));
+      expect(sfx[2].playedAssets, contains('audio/Haya_man.mp3'));
 
       audio.dispose();
     });
 
-    test('music volume, mute toggle & app pause/resume respect user mute state', () async {
+    test('music volume, mute toggle & app pause/resume respect user mute state',
+        () async {
       final music = _FakeAudioPlayerAdapter();
       final sfx = List.generate(3, (_) => _FakeAudioPlayerAdapter());
       final audio = AudioService.forTesting(

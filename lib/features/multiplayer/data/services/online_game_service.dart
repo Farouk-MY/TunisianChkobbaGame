@@ -4,122 +4,110 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/services/supabase_service.dart';
+import '../../../reactions/domain/quick_message_models.dart';
+import '../../../reactions/domain/reaction_models.dart';
 
-/// Event types used in the Realtime broadcast channel.
+/// Ephemeral event types broadcast over Supabase Realtime (authoritative state
+/// flows strictly through Postgres `match_player_views` + Edge Functions).
 class GameEvent {
-  static const gameState = 'game_state';
-  static const playerAction = 'player_action';
-  static const chkobba = 'chkobba';
-  static const roundEnd = 'round_end';
-  static const gameOver = 'game_over';
+  static const reaction = 'reaction';
+  static const quickMessage = 'quick_message';
   static const rematchRequest = 'rematch_request';
-  static const rematchAccept = 'rematch_accept';
-  static const forfeit = 'forfeit';
+  static const rematchChildReady = 'rematch_child_ready';
   static const presence = 'presence';
-  static const startGame = 'start_game';
 }
 
-/// Service wrapping a Supabase Realtime Broadcast channel for
-/// synchronising game state between host and guest.
-///
-/// Host broadcasts the full [GameState] after every move.
-/// Guest sends [playerAction] payloads (which card to play + captures).
+/// Service managing Supabase Realtime subscriptions for an online match:
+/// - Listens to caller's masked `match_player_views` Postgres rows
+/// - Broadcasts & receives allowlisted ephemeral `reaction` IDs and `presence`
 class OnlineGameService {
   RealtimeChannel? _channel;
   String? _currentMatchId;
   Timer? _heartbeatTimer;
 
-  // ─── Stream Controllers ────────────────────────────────────────────────────
-
-  final _gameStateController = StreamController<Map<String, dynamic>>.broadcast();
-  final _actionController = StreamController<Map<String, dynamic>>.broadcast();
+  final _projectedStateController =
+      StreamController<Map<String, dynamic>>.broadcast();
   final _eventController = StreamController<Map<String, dynamic>>.broadcast();
-  final _presenceController = StreamController<Map<String, dynamic>>.broadcast();
+  final _presenceController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final _reactionController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final _quickMessageController =
+      StreamController<Map<String, dynamic>>.broadcast();
 
-  /// Host listens: receives guest actions.
-  Stream<Map<String, dynamic>> get onAction => _actionController.stream;
-
-  /// Guest listens: receives full game state from host.
-  Stream<Map<String, dynamic>> get onGameState => _gameStateController.stream;
-
-  /// Both listen: game events (chkobba, round-end, game-over, rematch, forfeit).
+  Stream<Map<String, dynamic>> get onProjectedState =>
+      _projectedStateController.stream;
   Stream<Map<String, dynamic>> get onEvent => _eventController.stream;
-
-  /// Both listen: opponent presence heartbeats.
   Stream<Map<String, dynamic>> get onPresence => _presenceController.stream;
+  Stream<Map<String, dynamic>> get onReaction => _reactionController.stream;
+  Stream<Map<String, dynamic>> get onQuickMessage =>
+      _quickMessageController.stream;
 
   bool get isConnected => _channel != null;
   String? get matchId => _currentMatchId;
 
-  // ─── Channel Lifecycle ─────────────────────────────────────────────────────
-
-  /// Join (or create) the Realtime broadcast channel for the given match.
   Future<void> joinChannel(String matchId) async {
-    // Leave any existing channel first
     await leaveChannel();
 
     _currentMatchId = matchId;
-    debugPrint('[OnlineGame] Joining channel game:$matchId');
+    final myId = SupabaseService.currentUserId;
+    debugPrint('[OnlineGame] Joining channel game:$matchId (self: false)');
 
     _channel = SupabaseService.client.channel(
       'game:$matchId',
-      opts: const RealtimeChannelConfig(self: true),
+      opts: const RealtimeChannelConfig(self: false),
     );
 
-    // Listen for all broadcast events
     _channel!
-        .onBroadcast(
-          event: GameEvent.gameState,
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'match_player_views',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'match_id',
+            value: matchId,
+          ),
           callback: (payload) {
-            _gameStateController.add(payload);
+            final rec = payload.newRecord;
+            if (rec.isEmpty) return;
+            if (myId != null && rec['player_id'] != myId) return;
+            final projected = rec['projected_state'];
+            if (projected is Map) {
+              _projectedStateController.add(
+                Map<String, dynamic>.from(projected),
+              );
+            }
           },
         )
         .onBroadcast(
-          event: GameEvent.playerAction,
+          event: GameEvent.reaction,
           callback: (payload) {
-            _actionController.add(payload);
+            final rxId = payload['reactionId'] as String?;
+            if (!ReactionCatalog.isAllowedReactionId(rxId)) return;
+            _reactionController.add(payload);
           },
         )
         .onBroadcast(
-          event: GameEvent.chkobba,
+          event: GameEvent.quickMessage,
           callback: (payload) {
-            _eventController.add({'type': GameEvent.chkobba, ...payload});
-          },
-        )
-        .onBroadcast(
-          event: GameEvent.roundEnd,
-          callback: (payload) {
-            _eventController.add({'type': GameEvent.roundEnd, ...payload});
-          },
-        )
-        .onBroadcast(
-          event: GameEvent.gameOver,
-          callback: (payload) {
-            _eventController.add({'type': GameEvent.gameOver, ...payload});
+            final phraseId = payload['phraseId'] as String?;
+            if (!QuickPhraseCatalog.isAllowedPhraseId(phraseId)) return;
+            _quickMessageController.add(payload);
           },
         )
         .onBroadcast(
           event: GameEvent.rematchRequest,
           callback: (payload) {
-            _eventController.add({'type': GameEvent.rematchRequest, ...payload});
+            _eventController
+                .add({'type': GameEvent.rematchRequest, ...payload});
           },
         )
         .onBroadcast(
-          event: GameEvent.rematchAccept,
+          event: GameEvent.rematchChildReady,
           callback: (payload) {
-            _eventController.add({'type': GameEvent.rematchAccept, ...payload});
-          },
-        )
-        .onBroadcast(
-          event: GameEvent.forfeit,
-          callback: (payload) {
-            _eventController.add({'type': GameEvent.forfeit, ...payload});
-          },
-        )
-        .onBroadcast(
-          event: GameEvent.startGame,
-          callback: (payload) {
-            _eventController.add({'type': GameEvent.startGame, ...payload});
+            _eventController
+                .add({'type': GameEvent.rematchChildReady, ...payload});
           },
         )
         .onBroadcast(
@@ -129,14 +117,12 @@ class OnlineGameService {
           },
         )
         .subscribe((status, [error]) {
-          debugPrint('[OnlineGame] Channel status: $status error: $error');
-        });
+      debugPrint('[OnlineGame] Channel status: $status error: $error');
+    });
 
-    // Start heartbeat
-    _startHeartbeat();
+    _startHeartbeat(matchId);
   }
 
-  /// Leave and clean up the current channel.
   Future<void> leaveChannel() async {
     _stopHeartbeat();
     if (_channel != null) {
@@ -147,38 +133,33 @@ class OnlineGameService {
     }
   }
 
-  // ─── Broadcasting ──────────────────────────────────────────────────────────
-
-  /// Host: broadcast the full serialised game state.
-  Future<void> broadcastGameState(Map<String, dynamic> state) async {
+  Future<void> broadcastReaction(Map<String, dynamic> reactionPayload) async {
     if (_channel == null) return;
+    final rxId = reactionPayload['reactionId'] as String?;
+    if (!ReactionCatalog.isAllowedReactionId(rxId)) return;
     await _channel!.sendBroadcastMessage(
-      event: GameEvent.gameState,
-      payload: state,
+      event: GameEvent.reaction,
+      payload: reactionPayload,
     );
   }
 
-  /// Guest: broadcast an action (played card + selected table cards).
-  Future<void> broadcastAction(Map<String, dynamic> action) async {
+  Future<void> broadcastQuickMessage(Map<String, dynamic> payload) async {
     if (_channel == null) return;
+    final phraseId = payload['phraseId'] as String?;
+    if (!QuickPhraseCatalog.isAllowedPhraseId(phraseId)) return;
     await _channel!.sendBroadcastMessage(
-      event: GameEvent.playerAction,
-      payload: action,
+      event: GameEvent.quickMessage,
+      payload: payload,
     );
   }
 
-  /// Broadcast a game event (chkobba, round-end, game-over, rematch, forfeit).
-  Future<void> broadcastEvent(String eventType, Map<String, dynamic> data) async {
+  Future<void> broadcastEvent(
+      String eventType, Map<String, dynamic> data) async {
     if (_channel == null) return;
-    await _channel!.sendBroadcastMessage(
-      event: eventType,
-      payload: data,
-    );
+    await _channel!.sendBroadcastMessage(event: eventType, payload: data);
   }
 
-  // ─── Heartbeat / Presence ──────────────────────────────────────────────────
-
-  void _startHeartbeat() {
+  void _startHeartbeat(String matchId) {
     _stopHeartbeat();
     final userId = SupabaseService.currentUserId ?? 'unknown';
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -189,6 +170,12 @@ class OnlineGameService {
           'timestamp': DateTime.now().millisecondsSinceEpoch,
         },
       );
+      if (SupabaseService.isAuthenticated) {
+        unawaited(
+          SupabaseService.client.rpc('rpc_heartbeat_match',
+              params: {'p_match_id': matchId}).then((_) {}, onError: (_) {}),
+        );
+      }
     });
   }
 
@@ -197,14 +184,13 @@ class OnlineGameService {
     _heartbeatTimer = null;
   }
 
-  // ─── Cleanup ───────────────────────────────────────────────────────────────
-
   void dispose() {
     _stopHeartbeat();
     _channel?.unsubscribe();
-    _gameStateController.close();
-    _actionController.close();
+    _projectedStateController.close();
     _eventController.close();
     _presenceController.close();
+    _reactionController.close();
+    _quickMessageController.close();
   }
 }

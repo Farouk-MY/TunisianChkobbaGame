@@ -209,7 +209,8 @@ class LiteRtModelRunner implements ChkobbaModelRunner {
       return const <double>[];
     }
 
-    final scores = List<double>.filled(featureBatch.length, 0.0, growable: false);
+    final scores =
+        List<double>.filled(featureBatch.length, 0.0, growable: false);
 
     for (var i = 0; i < featureBatch.length; i++) {
       final vector = featureBatch[i];

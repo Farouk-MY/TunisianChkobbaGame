@@ -6,9 +6,9 @@ import 'card.dart';
 
 /// Type of capture that occurred
 enum CaptureType {
-  single,   // Captured a single card with matching value
-  sum,      // Captured multiple cards whose values sum to played card
-  none,     // No capture (card remains on table)
+  single, // Captured a single card with matching value
+  sum, // Captured multiple cards whose values sum to played card
+  none, // No capture (card remains on table)
 }
 
 /// Represents a capture action in the game
@@ -62,7 +62,7 @@ class Capture extends Equatable {
   int get totalCapturedValue {
     return capturedCards.fold<int>(
       0,
-          (sum, card) => sum + card.value,
+      (sum, card) => sum + card.value,
     );
   }
 
@@ -177,9 +177,7 @@ class Capture extends Equatable {
     }
 
     if (isChkobba) {
-      return isArabic
-          ? 'شكبة! تنظيف الطاولة'
-          : 'Chkobba! Table swept clean';
+      return isArabic ? 'شكبة! تنظيف الطاولة' : 'Chkobba! Table swept clean';
     }
 
     if (isSingleCapture) {
@@ -189,12 +187,8 @@ class Capture extends Equatable {
     }
 
     if (isSumCapture) {
-      final cardNames = capturedCards
-          .map((c) => c.getShortName())
-          .join(', ');
-      return isArabic
-          ? 'التقط مجموع: $cardNames'
-          : 'Captured sum: $cardNames';
+      final cardNames = capturedCards.map((c) => c.getShortName()).join(', ');
+      return isArabic ? 'التقط مجموع: $cardNames' : 'Captured sum: $cardNames';
     }
 
     return 'Unknown capture';
@@ -205,9 +199,7 @@ class Capture extends Equatable {
     if (isNoCapture) return '${playedCard.getShortName()} → table';
     if (isChkobba) return '${playedCard.getShortName()} → CHKOBBA!';
 
-    final capturedNames = capturedCards
-        .map((c) => c.getShortName())
-        .join('+');
+    final capturedNames = capturedCards.map((c) => c.getShortName()).join('+');
     return '${playedCard.getShortName()} → $capturedNames';
   }
 
@@ -252,7 +244,7 @@ class Capture extends Equatable {
           .map((cardMap) => Card.fromMap(cardMap as Map<String, dynamic>))
           .toList(),
       type: CaptureType.values.firstWhere(
-            (e) => e.toString().split('.').last == map['type'],
+        (e) => e.toString().split('.').last == map['type'],
       ),
       isChkobba: map['isChkobba'] as bool,
       playerId: map['playerId'] as String,
@@ -264,13 +256,13 @@ class Capture extends Equatable {
 
   @override
   List<Object?> get props => [
-    playedCard,
-    capturedCards,
-    type,
-    isChkobba,
-    playerId,
-    timestamp,
-  ];
+        playedCard,
+        capturedCards,
+        type,
+        isChkobba,
+        playerId,
+        timestamp,
+      ];
 
   @override
   String toString() => getSummary();
@@ -284,9 +276,7 @@ class Capture extends Equatable {
 class CaptureValidator {
   /// Find all valid single-card captures for a played card
   static List<Card> findSingleMatches(Card playedCard, List<Card> tableCards) {
-    return tableCards
-        .where((card) => card.value == playedCard.value)
-        .toList();
+    return tableCards.where((card) => card.value == playedCard.value).toList();
   }
 
   /// Find all mathematical 2+ card combinations on [tableCards] summing to [playedCard.value].

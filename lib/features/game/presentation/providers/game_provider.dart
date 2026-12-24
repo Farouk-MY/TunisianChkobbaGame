@@ -10,6 +10,7 @@ import '../../domain/entities/player.dart';
 import '../../domain/usecases/initialize_game_usecase.dart';
 import '../../domain/usecases/play_card_usecase.dart';
 import '../../domain/usecases/validate_capture_usecase.dart';
+import '../../../ai/ai_engine/ai_personality.dart';
 import '../../../ai/ai_engine/ai_player.dart';
 import '../../../ai/ai_engine/chkobba_model_runner.dart';
 import '../../../ai/ai_engine/litert_model_runner.dart';
@@ -40,6 +41,7 @@ enum GameSessionEndReason {
 class TurnOutcome {
   final int sessionId;
   final int turnEpoch;
+  final String actorPlayerId;
   final Card playedCard;
   final List<Card> capturedCards;
   final bool isCapture;
@@ -53,6 +55,7 @@ class TurnOutcome {
   const TurnOutcome({
     required this.sessionId,
     required this.turnEpoch,
+    this.actorPlayerId = '',
     required this.playedCard,
     required this.capturedCards,
     required this.isCapture,
@@ -81,6 +84,8 @@ class GameProvider with ChangeNotifier {
   String? _errorMessage;
   AIPlayer? _aiPlayer;
   String _aiDifficulty = GameConstants.aiMedium;
+  AiPersonality _aiPersonality = AiPersonality.respectful;
+  String? _aiPartnerName;
 
   // Session lifecycle & anti-resurrection guards
   int _sessionCounter = 0;
@@ -91,6 +96,8 @@ class GameProvider with ChangeNotifier {
   bool _isSessionTerminated = true;
   bool _disposed = false;
   bool _autoScheduleAiInSession = false;
+  bool _uiHandlesSpecialEventAudio = false;
+  bool _celebrationHold = false;
   GameSessionPhase _sessionPhase = GameSessionPhase.idle;
   TurnOutcome? _lastTurnOutcome;
 
@@ -128,6 +135,7 @@ class GameProvider with ChangeNotifier {
   String? get errorMessage => _errorMessage;
   bool get hasGame => _gameState != null;
   String get aiDifficulty => _aiDifficulty;
+  AiPersonality get aiPersonality => _aiPersonality;
   bool get isAiModelLoaded => _aiPlayer?.isModelLoaded ?? false;
   String get aiActiveBackend => _aiPlayer?.activeBackend ?? 'uninitialized';
   String? get aiModelLoadError => _aiPlayer?.modelLoadError;
@@ -149,6 +157,32 @@ class GameProvider with ChangeNotifier {
   bool get isTimerRunning => _turnTimer != null && !_isTimerPaused;
   bool get isTimerPaused => _isTimerPaused;
   TurnOutcome? get lastTurnOutcome => _lastTurnOutcome;
+  bool get isCelebrationHoldActive => _celebrationHold;
+
+  /// Marks whether the active UI board owns synchronized Chkobba/Hayya voice
+  /// playback so [GameProvider] avoids firing a duplicate voice clip.
+  void setUiHandlesSpecialEventAudio(bool handledByUi) {
+    _uiHandlesSpecialEventAudio = handledByUi;
+  }
+
+  /// Temporarily pauses AI move scheduling while a synchronized Chkobba or
+  /// Hayya audio-visual sequence plays, resuming promptly once it finishes.
+  void setCelebrationHold(bool active) {
+    if (_celebrationHold == active) return;
+    _celebrationHold = active;
+    if (active) {
+      _cancelScheduledAiTimer(logCancellation: false);
+    } else if (isSessionActive &&
+        _sessionPhase == GameSessionPhase.playing &&
+        _gameState != null &&
+        _gameState!.isPlaying &&
+        _gameState!.isAITurn &&
+        !_isProcessing &&
+        _autoScheduleAiInSession &&
+        _aiScheduleTimer == null) {
+      scheduleAITurn(delay: const Duration(milliseconds: 220));
+    }
+  }
 
   // Initialize new custom game
   Future<void> startNewGame({
@@ -215,10 +249,13 @@ class GameProvider with ChangeNotifier {
   Future<void> startQuickGameVsAI({
     required String playerName,
     String aiDifficulty = 'medium',
+    String aiPersonalityId = 'respectful',
     int targetScore = 21,
     int turnTimeoutSeconds = GameConstants.turnTimeout,
     bool waitForDealing = false,
     bool autoScheduleAITurn = false,
+    bool isTeamMode = false,
+    String partnerName = 'Partenaire IA',
   }) async {
     if (_disposed) return;
 
@@ -238,10 +275,13 @@ class GameProvider with ChangeNotifier {
     _lastTurnOutcome = null;
     _turnTimeoutSeconds = turnTimeoutSeconds < 0 ? 0 : turnTimeoutSeconds;
     _remainingSeconds = _turnTimeoutSeconds;
+    _aiPersonality = AiPersonality.fromId(aiPersonalityId);
+    _aiPartnerName = isTeamMode ? partnerName : null;
 
     debugPrint(
       '[GameSession] CREATED sessionId=$sessionId '
-      'difficulty=$aiDifficulty targetScore=$targetScore timer=${_turnTimeoutSeconds}s',
+      'mode=${isTeamMode ? "2v2" : "1v1"} difficulty=$aiDifficulty '
+      'personality=${_aiPersonality.name} targetScore=$targetScore timer=${_turnTimeoutSeconds}s',
     );
 
     AIPlayer? newAiPlayer;
@@ -253,6 +293,7 @@ class GameProvider with ChangeNotifier {
 
       newAiPlayer = AIPlayer(
         difficulty: aiDifficulty,
+        personality: _aiPersonality,
         validateCaptureUseCase: validateCaptureUseCase,
         modelRunner: (modelRunnerFactory ?? _defaultModelRunnerFactory)(),
       );
@@ -269,11 +310,18 @@ class GameProvider with ChangeNotifier {
       _aiPlayer = newAiPlayer;
       _logAiSessionInitialized();
 
-      final created = initializeGameUseCase.createQuickGameVsAI(
-        playerName: playerName,
-        aiDifficulty: aiDifficulty,
-        targetScore: targetScore,
-      );
+      final created = isTeamMode
+          ? initializeGameUseCase.createTeamGameVsAI(
+              playerName: playerName,
+              partnerName: partnerName,
+              aiDifficulty: aiDifficulty,
+              targetScore: targetScore,
+            )
+          : initializeGameUseCase.createQuickGameVsAI(
+              playerName: playerName,
+              aiDifficulty: aiDifficulty,
+              targetScore: targetScore,
+            );
 
       if (!_isSessionTokenValid(sessionId, epoch)) {
         return;
@@ -457,14 +505,14 @@ class GameProvider with ChangeNotifier {
       _cancelTurnTimer(logIfCancelled: false);
       _turnEpoch++;
 
-      final Capture? lastCapture = nextState.captureHistory.length > prevCaptureCount
-          ? nextState.captureHistory.last
-          : null;
+      final Capture? lastCapture =
+          nextState.captureHistory.length > prevCaptureCount
+              ? nextState.captureHistory.last
+              : null;
       final isCapture =
           lastCapture != null && lastCapture.capturedCards.isNotEmpty;
       final isChkobba = lastCapture?.isChkobba ?? false;
-      final isElHaya =
-          isCapture &&
+      final isElHaya = isCapture &&
           (card.isSevenOfDiamonds ||
               lastCapture.capturedCards.any((c) => c.isSevenOfDiamonds));
 
@@ -475,6 +523,7 @@ class GameProvider with ChangeNotifier {
       _lastTurnOutcome = TurnOutcome(
         sessionId: sessionId,
         turnEpoch: _turnEpoch,
+        actorPlayerId: previousState.currentPlayer.id,
         playedCard: card,
         capturedCards: lastCapture?.capturedCards ?? const [],
         isCapture: isCapture,
@@ -496,7 +545,7 @@ class GameProvider with ChangeNotifier {
       if (nextState.isPlaying) {
         if (nextState.isHumanTurn) {
           _syncTimerWithCurrentTurn();
-        } else if (nextState.isAITurn && triggerAiTurn) {
+        } else if (nextState.isAITurn && triggerAiTurn && !_celebrationHold) {
           scheduleAITurn();
         }
       }
@@ -531,7 +580,8 @@ class GameProvider with ChangeNotifier {
     _aiScheduleTimer = Timer(delay ?? _aiTurnDelay, () {
       _aiScheduleTimer = null;
       if (!_isValidAiExecutionToken(sessionId, epoch, turnEpoch, token)) {
-        debugPrint('[GameSession] AI_CANCELLED sessionId=$sessionId reason=scheduled_stale');
+        debugPrint(
+            '[GameSession] AI_CANCELLED sessionId=$sessionId reason=scheduled_stale');
         return;
       }
       unawaited(
@@ -721,15 +771,21 @@ class GameProvider with ChangeNotifier {
     final targetScore = _gameState!.targetScore;
     final playerName = _gameState!.players[0].name;
     final diff = _aiDifficulty;
+    final personalityId = _aiPersonality.name;
     final timerSec = _turnTimeoutSeconds;
+    final teamMode = _gameState!.isTeamMode;
+    final partnerName = _aiPartnerName ?? 'Partenaire IA';
 
     await startQuickGameVsAI(
       playerName: playerName,
       aiDifficulty: diff,
+      aiPersonalityId: personalityId,
       targetScore: targetScore,
       turnTimeoutSeconds: timerSec,
       waitForDealing: waitForDealing,
       autoScheduleAITurn: autoScheduleAITurn,
+      isTeamMode: teamMode,
+      partnerName: partnerName,
     );
   }
 
@@ -752,8 +808,7 @@ class GameProvider with ChangeNotifier {
     _pausedRemainingDuration = null;
     _remainingSeconds = _turnTimeoutSeconds;
     _warnedTurnEpoch = -1;
-    _turnDeadline =
-        _nowProvider().add(Duration(seconds: _turnTimeoutSeconds));
+    _turnDeadline = _nowProvider().add(Duration(seconds: _turnTimeoutSeconds));
 
     debugPrint(
       '[GameSession] TIMER_STARTED sessionId=$_activeSessionId duration=${_turnTimeoutSeconds}s',
@@ -847,7 +902,8 @@ class GameProvider with ChangeNotifier {
       return;
     }
 
-    final remainingMs = _turnDeadline!.difference(_nowProvider()).inMilliseconds;
+    final remainingMs =
+        _turnDeadline!.difference(_nowProvider()).inMilliseconds;
     final nextSeconds = remainingMs <= 0 ? 0 : ((remainingMs + 999) ~/ 1000);
 
     if (nextSeconds == 10 && _warnedTurnEpoch != _turnEpoch) {
@@ -859,7 +915,8 @@ class GameProvider with ChangeNotifier {
       _remainingSeconds = 0;
       _cancelTurnTimer(logIfCancelled: false);
       notifyListeners();
-      unawaited(_executeTimeoutAutoPlay(sessionId: sId, epoch: ep, turnEpoch: tEp));
+      unawaited(
+          _executeTimeoutAutoPlay(sessionId: sId, epoch: ep, turnEpoch: tEp));
       return;
     }
 
@@ -935,10 +992,15 @@ class GameProvider with ChangeNotifier {
     required bool notify,
   }) async {
     final prevSessionId = _activeSessionId;
-    final hadLiveSession =
-        prevSessionId != null && !_isSessionTerminated && _sessionPhase != GameSessionPhase.terminated;
+    final hadLiveSession = prevSessionId != null &&
+        !_isSessionTerminated &&
+        _sessionPhase != GameSessionPhase.terminated;
 
-    if (!hadLiveSession && _turnTimer == null && _aiScheduleTimer == null && _aiPlayer == null && _gameState == null) {
+    if (!hadLiveSession &&
+        _turnTimer == null &&
+        _aiScheduleTimer == null &&
+        _aiPlayer == null &&
+        _gameState == null) {
       if (stopAudio && reason != GameSessionEndReason.disposed) {
         await audioService?.stopGameAudio();
       }
@@ -957,7 +1019,8 @@ class GameProvider with ChangeNotifier {
     _activeSessionId = null;
 
     _cancelTurnTimer(logIfCancelled: true, sessionIdForLog: prevSessionId);
-    _cancelScheduledAiTimer(logCancellation: true, sessionIdForLog: prevSessionId);
+    _cancelScheduledAiTimer(
+        logCancellation: true, sessionIdForLog: prevSessionId);
     _cancelPacingWaiter();
 
     final aiToDispose = _aiPlayer;
@@ -974,6 +1037,7 @@ class GameProvider with ChangeNotifier {
     _selectedCards = [];
     _lastTurnOutcome = null;
     _isProcessing = false;
+    _celebrationHold = false;
     _errorMessage = null;
     _remainingSeconds = _turnTimeoutSeconds;
     _warnedTurnEpoch = -1;
@@ -985,7 +1049,8 @@ class GameProvider with ChangeNotifier {
       } else {
         await audioService!.enterLobby();
       }
-      debugPrint('[GameSession] AUDIO_STOPPED sessionId=${prevSessionId ?? "none"}');
+      debugPrint(
+          '[GameSession] AUDIO_STOPPED sessionId=${prevSessionId ?? "none"}');
     }
 
     debugPrint(
@@ -1138,10 +1203,12 @@ class GameProvider with ChangeNotifier {
     } else {
       unawaited(audio.playCardPlace());
     }
-    if (isChkobba) {
-      unawaited(audio.playChkobba());
-    } else if (isElHaya) {
-      unawaited(audio.playElHaya());
+    if (!_uiHandlesSpecialEventAudio) {
+      if (isChkobba) {
+        unawaited(audio.playChkobba());
+      } else if (isElHaya) {
+        unawaited(audio.playElHaya());
+      }
     }
     if (nextState.isGameOver) {
       final isHumanWinner =

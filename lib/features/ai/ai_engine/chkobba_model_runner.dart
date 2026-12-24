@@ -9,7 +9,8 @@ import 'package:flutter/services.dart';
 /// (`Interpreter` + `XNNPackDelegate`).
 abstract class ChkobbaModelRunner {
   /// Default bundled LiteRT model asset path.
-  static const String defaultModelAssetPath = 'assets/models/chkobba_ai_v1.tflite';
+  static const String defaultModelAssetPath =
+      'assets/models/chkobba_ai_v1.tflite';
 
   /// Whether a native model interpreter is ready to run inference.
   bool get isLoaded;
@@ -60,7 +61,8 @@ class TfliteAssetVerifier {
         isValid: false,
         byteLength: bytes.length,
         fileIdentifier: '',
-        error: 'Asset too small (${bytes.length} bytes) to be a valid .tflite FlatBuffer',
+        error:
+            'Asset too small (${bytes.length} bytes) to be a valid .tflite FlatBuffer',
       );
     }
 

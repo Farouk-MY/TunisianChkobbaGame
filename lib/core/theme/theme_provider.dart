@@ -14,7 +14,8 @@ class ThemeProvider with ChangeNotifier {
   bool get isRedTheme => _isRedTheme;
   bool get isWhiteTheme => !_isRedTheme;
 
-  ThemeData get currentTheme => _isRedTheme ? AppTheme.redTheme : AppTheme.whiteTheme;
+  ThemeData get currentTheme =>
+      _isRedTheme ? AppTheme.redTheme : AppTheme.whiteTheme;
   String get currentThemeName => _isRedTheme ? 'Rouge' : 'Blanc';
 
   ThemeProvider() {
@@ -72,17 +73,25 @@ class ThemeProvider with ChangeNotifier {
     await _saveTheme();
   }
 
-  IconData get themeIcon => _isRedTheme ? Icons.palette : Icons.palette_outlined;
+  IconData get themeIcon =>
+      _isRedTheme ? Icons.palette : Icons.palette_outlined;
   IconData get themeIconAlt => _isRedTheme ? Icons.dark_mode : Icons.light_mode;
 
   Color get themeColor => _isRedTheme ? AppColors.primaryRed : AppColors.white;
-  Color get contrastColor => _isRedTheme ? AppColors.white : AppColors.primaryRed;
-  Color get backgroundColor => _isRedTheme ? AppColors.darkRed : AppColors.white;
-  Color get surfaceColor => _isRedTheme ? AppColors.secondaryRed : AppColors.white;
+  Color get contrastColor =>
+      _isRedTheme ? AppColors.white : AppColors.primaryRed;
+  Color get backgroundColor =>
+      _isRedTheme ? AppColors.darkRed : AppColors.white;
+  Color get surfaceColor =>
+      _isRedTheme ? AppColors.secondaryRed : AppColors.white;
   Color get textColor => _isRedTheme ? AppColors.white : AppColors.grey900;
-  Color get secondaryTextColor => _isRedTheme ? AppColors.whiteOpacity(0.7) : AppColors.grey700;
+  Color get secondaryTextColor =>
+      _isRedTheme ? AppColors.whiteOpacity(0.7) : AppColors.grey700;
   Color get accentColor => _isRedTheme ? AppColors.gold : AppColors.primaryRed;
-  Color get borderColor => _isRedTheme ? AppColors.whiteOpacity(0.3) : AppColors.grey300;
-  Color get dividerColor => _isRedTheme ? AppColors.whiteOpacity(0.2) : AppColors.grey200;
-  Color get shadowColor => _isRedTheme ? AppColors.blackOpacity(0.3) : AppColors.grey300;
+  Color get borderColor =>
+      _isRedTheme ? AppColors.whiteOpacity(0.3) : AppColors.grey300;
+  Color get dividerColor =>
+      _isRedTheme ? AppColors.whiteOpacity(0.2) : AppColors.grey200;
+  Color get shadowColor =>
+      _isRedTheme ? AppColors.blackOpacity(0.3) : AppColors.grey300;
 }

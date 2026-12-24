@@ -77,7 +77,9 @@ void main() {
   );
 
   group('AI legality, turn boundaries, and difficulty behavior', () {
-    test('all difficulty tiers respect single-match priority & mandatory capture', () async {
+    test(
+        'all difficulty tiers respect single-match priority & mandatory capture',
+        () async {
       final sevenH = Card.fromRankAndSuit(7, GameConstants.hearts);
       final sevenC = Card.fromRankAndSuit(7, GameConstants.clubs);
       final fourD = Card.fromRankAndSuit(4, GameConstants.diamonds);
@@ -119,7 +121,8 @@ void main() {
         );
         final move = await ai.selectMoveAsync(state);
         expect(move.card, sevenH, reason: diff);
-        expect(move.captureCards, [sevenC], reason: 'Must take single 7C in $diff');
+        expect(move.captureCards, [sevenC],
+            reason: 'Must take single 7C in $diff');
         expect(
           validateCapture.isValidCapture(
             playedCard: move.card,
@@ -133,7 +136,9 @@ void main() {
       }
     });
 
-    test('AI refuses to act when game is over, not playing, or out of cards; GameProvider enforces AI turn', () async {
+    test(
+        'AI refuses to act when game is over, not playing, or out of cards; GameProvider enforces AI turn',
+        () async {
       final now = DateTime(2026);
       final finished = GameState(
         gameId: 'ended',
@@ -160,7 +165,8 @@ void main() {
       expect(() => ai.selectMove(finished), throwsStateError);
       expect(() => ai.selectMoveAsync(finished), throwsStateError);
 
-      final roundEnd = finished.copyWith(phase: GamePhase.roundEnd, clearWinner: true);
+      final roundEnd =
+          finished.copyWith(phase: GamePhase.roundEnd, clearWinner: true);
       expect(() => ai.selectMoveAsync(roundEnd), throwsStateError);
 
       // GameProvider does not act on human turn
@@ -174,7 +180,8 @@ void main() {
         aiDifficulty: GameConstants.aiMedium,
       );
       expect(provider.gameState!.isHumanTurn, isTrue);
-      expect(provider.isAiModelLoaded, isTrue, reason: provider.aiModelLoadError);
+      expect(provider.isAiModelLoaded, isTrue,
+          reason: provider.aiModelLoadError);
       expect(
         provider.aiActiveBackend,
         anyOf('litert_xnnpack', 'litert_cpu'),
@@ -187,9 +194,13 @@ void main() {
       await ai.dispose();
     });
 
-    test('Easy, Medium, and Hard execute distinctly (Easy skips NN, Medium uses 1-ply NN, Hard adds bounded search)', () async {
-      final goldenFile = File('test/features/ai/fixtures/golden_vectors_v1.json');
-      final goldenJson = jsonDecode(goldenFile.readAsStringSync()) as Map<String, dynamic>;
+    test(
+        'Easy, Medium, and Hard execute distinctly (Easy skips NN, Medium uses 1-ply NN, Hard adds bounded search)',
+        () async {
+      final goldenFile =
+          File('test/features/ai/fixtures/golden_vectors_v1.json');
+      final goldenJson =
+          jsonDecode(goldenFile.readAsStringSync()) as Map<String, dynamic>;
 
       final easyRunner = _GoldenReplayMockRunner.fromFixture(goldenJson);
       final medRunner = _GoldenReplayMockRunner.fromFixture(goldenJson);
@@ -249,16 +260,21 @@ void main() {
 
       expect(easyRunner.batchCalls, 0);
       expect(medRunner.batchCalls, 1);
-      expect(hardRunner.batchCalls, 2); // 1 prior batch + 1 batched opponent-reply search
+      expect(hardRunner.batchCalls,
+          2); // 1 prior batch + 1 batched opponent-reply search
 
       await easyAi.dispose();
       await medAi.dispose();
       await hardAi.dispose();
     });
 
-    test('80-game stress test across all difficulty levels yields 0 illegal moves or StateErrors', () async {
-      final goldenFile = File('test/features/ai/fixtures/golden_vectors_v1.json');
-      final goldenJson = jsonDecode(goldenFile.readAsStringSync()) as Map<String, dynamic>;
+    test(
+        '80-game stress test across all difficulty levels yields 0 illegal moves or StateErrors',
+        () async {
+      final goldenFile =
+          File('test/features/ai/fixtures/golden_vectors_v1.json');
+      final goldenJson =
+          jsonDecode(goldenFile.readAsStringSync()) as Map<String, dynamic>;
 
       final diffs = [
         GameConstants.aiEasy,
@@ -275,7 +291,8 @@ void main() {
         final rng = Random(1000 + gameIdx);
         deck.shuffle(rng);
 
-        final p0 = Player.ai(id: 'ai_0', name: 'AI0', aiDifficulty: d0).setCurrentTurn(true);
+        final p0 = Player.ai(id: 'ai_0', name: 'AI0', aiDifficulty: d0)
+            .setCurrentTurn(true);
         final p1 = Player.ai(id: 'ai_1', name: 'AI1', aiDifficulty: d1);
         final now = DateTime(2026);
 
@@ -295,8 +312,10 @@ void main() {
 
         final r0 = _GoldenReplayMockRunner.fromFixture(goldenJson);
         final r1 = _GoldenReplayMockRunner.fromFixture(goldenJson);
-        final ai0 = AIPlayer(difficulty: d0, random: Random(2000 + gameIdx), modelRunner: r0);
-        final ai1 = AIPlayer(difficulty: d1, random: Random(3000 + gameIdx), modelRunner: r1);
+        final ai0 = AIPlayer(
+            difficulty: d0, random: Random(2000 + gameIdx), modelRunner: r0);
+        final ai1 = AIPlayer(
+            difficulty: d1, random: Random(3000 + gameIdx), modelRunner: r1);
         await ai0.initializeModel();
         await ai1.initializeModel();
 

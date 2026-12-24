@@ -3,6 +3,7 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../domain/entities/player.dart';
 
 /// Celebration dialog when game ends
@@ -177,9 +178,8 @@ class _GameEndDialogState extends State<GameEndDialog>
                 ),
                 borderRadius: BorderRadius.circular(28),
                 border: Border.all(
-                  color: widget.isHumanWinner
-                      ? AppColors.gold
-                      : AppColors.grey600,
+                  color:
+                      widget.isHumanWinner ? AppColors.gold : AppColors.grey600,
                   width: 3,
                 ),
                 boxShadow: [
@@ -238,7 +238,8 @@ class _GameEndDialogState extends State<GameEndDialog>
               gradient: RadialGradient(
                 colors: widget.isHumanWinner
                     ? [
-                        AppColors.goldOpacity(0.3 + _glowController.value * 0.2),
+                        AppColors.goldOpacity(
+                            0.3 + _glowController.value * 0.2),
                         Colors.transparent,
                       ]
                     : [
@@ -270,6 +271,7 @@ class _GameEndDialogState extends State<GameEndDialog>
   }
 
   Widget _buildTitle() {
+    final l10n = context.l10n;
     return Column(
       children: [
         ShaderMask(
@@ -279,7 +281,9 @@ class _GameEndDialogState extends State<GameEndDialog>
                 : [Colors.white, Colors.white70],
           ).createShader(bounds),
           child: Text(
-            widget.isHumanWinner ? 'VICTOIRE!' : 'DÉFAITE',
+            widget.isHumanWinner
+                ? l10n.termVictory.toUpperCase()
+                : l10n.termDefeat.toUpperCase(),
             style: const TextStyle(
               fontSize: 40,
               fontWeight: FontWeight.w900,
@@ -290,10 +294,8 @@ class _GameEndDialogState extends State<GameEndDialog>
         ),
         const SizedBox(height: 8),
         Text(
-          widget.isHumanWinner
-              ? 'Félicitations, vous avez gagné!'
-              : 'L\'IA remporte la partie',
-          style: TextStyle(
+          '${widget.winner.name} • ${widget.winner.score} - ${widget.loser.score}',
+          style: const TextStyle(
             fontSize: 16,
             color: Colors.white70,
           ),
@@ -372,8 +374,8 @@ class _GameEndDialogState extends State<GameEndDialog>
           ],
         ),
         Text(
-          'points',
-          style: TextStyle(
+          context.l10n.termScore,
+          style: const TextStyle(
             fontSize: 11,
             color: Colors.white54,
           ),
@@ -408,9 +410,9 @@ class _GameEndDialogState extends State<GameEndDialog>
               children: [
                 const Icon(Icons.refresh, size: 22),
                 const SizedBox(width: 8),
-                const Text(
-                  'Rejouer',
-                  style: TextStyle(
+                Text(
+                  context.l10n.gamePlayAgainButton,
+                  style: const TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
                   ),
@@ -443,9 +445,9 @@ class _GameEndDialogState extends State<GameEndDialog>
               children: [
                 const Icon(Icons.home_outlined, size: 20),
                 const SizedBox(width: 8),
-                const Text(
-                  'Menu Principal',
-                  style: TextStyle(
+                Text(
+                  context.l10n.gameBackHomeButton,
+                  style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w500,
                   ),
@@ -486,7 +488,8 @@ class _FireworksPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     for (final firework in fireworks) {
-      final adjustedProgress = ((progress + firework.delay) * firework.speed) % 1.0;
+      final adjustedProgress =
+          ((progress + firework.delay) * firework.speed) % 1.0;
       final burstProgress = (adjustedProgress * 3).clamp(0.0, 1.0);
 
       if (burstProgress < 1.0) {
@@ -512,7 +515,8 @@ class _FireworksPainter extends CustomPainter {
 
         // Center glow
         final glowPaint = Paint()
-          ..color = firework.color.withAlpha(((1 - burstProgress) * 128).toInt())
+          ..color =
+              firework.color.withAlpha(((1 - burstProgress) * 128).toInt())
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
 
         canvas.drawCircle(

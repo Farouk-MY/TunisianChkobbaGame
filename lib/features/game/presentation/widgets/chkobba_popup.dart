@@ -37,10 +37,10 @@ class ChkobbaPopup extends StatefulWidget {
 
 class _ChkobbaPopupState extends State<ChkobbaPopup>
     with TickerProviderStateMixin {
-  late AnimationController _entranceCtrl;    // bounce + shake
-  late AnimationController _confettiCtrl;    // particle burst
-  late AnimationController _shimmerCtrl;     // text shimmer
-  late AnimationController _glowCtrl;        // pulsing bg glow
+  late AnimationController _entranceCtrl; // bounce + shake
+  late AnimationController _confettiCtrl; // particle burst
+  late AnimationController _shimmerCtrl; // text shimmer
+  late AnimationController _glowCtrl; // pulsing bg glow
 
   late Animation<double> _scaleAnim;
   late Animation<double> _shakeAnim;
@@ -151,17 +151,17 @@ class _ChkobbaPopupState extends State<ChkobbaPopup>
                 },
               ),
 
-            // ── Layer 2: Confetti particles ─────────────
-            AnimatedBuilder(
-              animation: _confettiCtrl,
-              builder: (_, __) => CustomPaint(
-                painter: _ConfettiPainter(
-                  progress: _confettiCtrl.value,
-                  isAI: isAI,
+              // ── Layer 2: Confetti particles ─────────────
+              AnimatedBuilder(
+                animation: _confettiCtrl,
+                builder: (_, __) => CustomPaint(
+                  painter: _ConfettiPainter(
+                    progress: _confettiCtrl.value,
+                    isAI: isAI,
+                  ),
+                  size: const Size(360, 360),
                 ),
-                size: const Size(360, 360),
               ),
-            ),
 
               // ── Layer 3: Main badge ─────────────────────
               AnimatedBuilder(
@@ -431,5 +431,6 @@ class _ConfettiPiece {
   final double rotSpeed;
   final double size;
   final int colorIdx;
-  const _ConfettiPiece(this.angle, this.speed, this.rotSpeed, this.size, this.colorIdx);
+  const _ConfettiPiece(
+      this.angle, this.speed, this.rotSpeed, this.size, this.colorIdx);
 }

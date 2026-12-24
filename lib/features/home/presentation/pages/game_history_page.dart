@@ -4,8 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'dart:math' as math;
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../../../core/theme/theme_provider.dart';
-import '../../../../core/services/game_history_service.dart';
+import '../../../../core/services/audio_service.dart';
+import '../../../game/presentation/pages/game_board_page.dart';
+import '../../../game/presentation/widgets/game_setup_dialog.dart';
+import '../../../profile/data/services/statistics_service.dart';
+import '../../../profile/domain/models/player_career_stats.dart';
 
 /// Premium match history screen — card-table aesthetic.
 class GameHistoryPage extends StatefulWidget {
@@ -17,8 +22,7 @@ class GameHistoryPage extends StatefulWidget {
 
 class _GameHistoryPageState extends State<GameHistoryPage>
     with SingleTickerProviderStateMixin {
-  List<GameResult> _history = [];
-  bool _loading = true;
+  int _visibleCount = 20;
   late AnimationController _shimmerController;
 
   @override
@@ -28,7 +32,9 @@ class _GameHistoryPageState extends State<GameHistoryPage>
       duration: const Duration(seconds: 3),
       vsync: this,
     )..repeat();
-    _loadHistory();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<StatisticsService>().refresh();
+    });
   }
 
   @override
@@ -37,43 +43,52 @@ class _GameHistoryPageState extends State<GameHistoryPage>
     super.dispose();
   }
 
-  Future<void> _loadHistory() async {
-    final history = await GameHistoryService.getGameHistory();
-    if (!mounted) return;
-    setState(() {
-      _history = history;
-      _loading = false;
-    });
-  }
-
-  String _difficultyLabel(String d) {
-    switch (d) {
+  String _difficultyLabel(BuildContext context, MatchResultRecord r) {
+    final l = context.l10n;
+    if (r.isOnline) return '🌐 ${l.homeMultiplayerSubtitle}';
+    switch (r.aiDifficulty) {
       case 'easy':
-        return '🌿 Facile';
+        return '🌱 ${l.settingsDifficultyEasy}';
       case 'medium':
-        return '⚔️ Moyen';
+        return '⚔️ ${l.settingsDifficultyMedium}';
       case 'hard':
-        return '🔥 Pro';
+        return '🔥 ${l.settingsDifficultyHard}';
       case 'expert':
-        return '👑 Expert';
+        return '👑 ${l.settingsDifficultyExpert}';
       default:
-        return d;
+        return r.mode.toUpperCase();
     }
   }
 
   String _timeAgo(DateTime date) {
     final diff = DateTime.now().difference(date);
-    if (diff.inMinutes < 1) return "À l'instant";
-    if (diff.inMinutes < 60) return 'Il y a ${diff.inMinutes} min';
-    if (diff.inHours < 24) return 'Il y a ${diff.inHours}h';
-    if (diff.inDays < 7) return 'Il y a ${diff.inDays}j';
+    if (diff.inMinutes < 1) return 'now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m';
+    if (diff.inHours < 24) return '${diff.inHours}h';
+    if (diff.inDays < 7) return '${diff.inDays}d';
     return '${date.day}/${date.month}/${date.year}';
+  }
+
+  Future<void> _startNewGame() async {
+    AudioService().playButtonTap();
+    final config = await GameSetupDialog.show(context);
+    if (config != null && mounted) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => GameBoardPage(config: config)),
+      );
+      if (mounted) {
+        await context.read<StatisticsService>().refresh();
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<ThemeProvider>(
-      builder: (context, themeProvider, child) {
+    return Consumer2<ThemeProvider, StatisticsService>(
+      builder: (context, themeProvider, statsService, child) {
+        final history = statsService.records;
+        final isLoading = statsService.isLoading;
         return Scaffold(
           body: Container(
             decoration: BoxDecoration(
@@ -87,15 +102,15 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                   _buildBackground(themeProvider),
                   Column(
                     children: [
-                      _buildHeader(context, themeProvider),
-                      if (!_loading && _history.isNotEmpty)
-                        _buildSummaryBar(themeProvider),
+                      _buildHeader(context, themeProvider, history.length),
+                      if (!isLoading && history.isNotEmpty)
+                        _buildSummaryBar(themeProvider, statsService.stats),
                       Expanded(
-                        child: _loading
+                        child: isLoading && history.isEmpty
                             ? _buildLoadingState(themeProvider)
-                            : _history.isEmpty
+                            : history.isEmpty
                                 ? _buildEmptyState(themeProvider)
-                                : _buildHistoryList(themeProvider),
+                                : _buildHistoryList(themeProvider, history),
                       ),
                     ],
                   ),
@@ -153,7 +168,12 @@ class _GameHistoryPageState extends State<GameHistoryPage>
     );
   }
 
-  Widget _buildHeader(BuildContext context, ThemeProvider themeProvider) {
+  Widget _buildHeader(
+    BuildContext context,
+    ThemeProvider themeProvider,
+    int totalCount,
+  ) {
+    final l10n = context.l10n;
     return Container(
       padding: const EdgeInsets.all(20),
       child: Row(
@@ -173,15 +193,20 @@ class _GameHistoryPageState extends State<GameHistoryPage>
           ),
           const SizedBox(width: 12),
           Text(
-            'Historique',
+            l10n.termMatchHistory,
             style: TextStyle(
-              fontSize: 28,
+              fontSize: 24,
               fontWeight: FontWeight.bold,
               color: themeProvider.textColor,
             ),
           ),
           const Spacer(),
-          if (_history.isNotEmpty)
+          IconButton(
+            tooltip: l10n.termStatistics,
+            onPressed: () => Navigator.pushNamed(context, '/statistics'),
+            icon: const Icon(Icons.bar_chart_rounded, color: AppColors.gold),
+          ),
+          if (totalCount > 0)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
@@ -196,7 +221,7 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                 ),
               ),
               child: Text(
-                '${_history.length} parties',
+                '$totalCount ${l10n.statsMatchesPlayed}',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -209,12 +234,12 @@ class _GameHistoryPageState extends State<GameHistoryPage>
     );
   }
 
-  Widget _buildSummaryBar(ThemeProvider themeProvider) {
-    final wins = _history.where((g) => g.isHumanWinner).length;
-    final losses = _history.length - wins;
-    final winRate = _history.isNotEmpty
-        ? (wins / _history.length * 100).round()
-        : 0;
+  Widget _buildSummaryBar(
+    ThemeProvider themeProvider,
+    PlayerCareerStats stats,
+  ) {
+    final l10n = context.l10n;
+    final winRate = stats.winRate.round();
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20),
@@ -231,7 +256,8 @@ class _GameHistoryPageState extends State<GameHistoryPage>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
-          _buildSummaryStat('🏆', '$wins', 'Victoires', themeProvider),
+          _buildSummaryStat(
+              '🏆', '${stats.wins}', l10n.homeStatWins, themeProvider),
           Container(
             width: 1,
             height: 28,
@@ -239,7 +265,8 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                 ? AppColors.whiteOpacity(0.1)
                 : AppColors.grey200,
           ),
-          _buildSummaryStat('💔', '$losses', 'Défaites', themeProvider),
+          _buildSummaryStat(
+              '💔', '${stats.losses}', l10n.termLosses, themeProvider),
           Container(
             width: 1,
             height: 28,
@@ -247,7 +274,8 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                 ? AppColors.whiteOpacity(0.1)
                 : AppColors.grey200,
           ),
-          _buildSummaryStat('📊', '$winRate%', 'Taux', themeProvider),
+          _buildSummaryStat(
+              '📊', '$winRate%', l10n.statsWinRate, themeProvider),
         ],
       ),
     );
@@ -360,7 +388,7 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                       ),
                     if (!compact) const SizedBox(height: 10),
                     Text(
-                      'Aucune partie jouée',
+                      context.l10n.historyEmptyTitle,
                       style: TextStyle(
                         fontSize: compact ? 15 : 18,
                         fontWeight: FontWeight.bold,
@@ -369,9 +397,7 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                     ),
                     SizedBox(height: compact ? 4 : 6),
                     Text(
-                      compact
-                          ? 'Lancez une partie pour commencer !'
-                          : 'Lancez une partie rapide pour\ncommencer votre historique !',
+                      context.l10n.historyEmptySubtitle,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: compact ? 11 : 13,
@@ -382,29 +408,33 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                       ),
                     ),
                     SizedBox(height: compact ? 10 : 14),
-                    Container(
-                      padding: EdgeInsets.symmetric(
-                          horizontal: 18, vertical: compact ? 7 : 10),
-                      decoration: BoxDecoration(
-                        gradient: AppColors.goldGradient,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.flash_on,
-                              color: AppColors.darkRed,
-                              size: compact ? 14 : 16),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Jouer maintenant',
-                            style: TextStyle(
-                              fontSize: compact ? 12 : 13,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.darkRed,
+                    InkWell(
+                      onTap: _startNewGame,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: EdgeInsets.symmetric(
+                            horizontal: 18, vertical: compact ? 7 : 10),
+                        decoration: BoxDecoration(
+                          gradient: AppColors.goldGradient,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.flash_on,
+                                color: AppColors.darkRed,
+                                size: compact ? 14 : 16),
+                            const SizedBox(width: 6),
+                            Text(
+                              context.l10n.commonPlayNow,
+                              style: TextStyle(
+                                fontSize: compact ? 12 : 13,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.darkRed,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -417,23 +447,37 @@ class _GameHistoryPageState extends State<GameHistoryPage>
     );
   }
 
-
-  Widget _buildHistoryList(ThemeProvider themeProvider) {
+  Widget _buildHistoryList(
+    ThemeProvider themeProvider,
+    List<MatchResultRecord> history,
+  ) {
+    final visible = history.take(_visibleCount).toList();
+    final hasMore = history.length > visible.length;
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-      itemCount: _history.length,
+      itemCount: visible.length + (hasMore ? 1 : 0),
       itemBuilder: (context, index) {
+        if (hasMore && index == visible.length) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: OutlinedButton(
+              onPressed: () => setState(() => _visibleCount += 20),
+              child: Text(context.l10n.statsLoadMore),
+            ),
+          );
+        }
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: _buildGameCard(_history[index], index, themeProvider),
+          child: _buildGameCard(visible[index], index, themeProvider),
         );
       },
     );
   }
 
   Widget _buildGameCard(
-      GameResult game, int index, ThemeProvider themeProvider) {
-    final won = game.isHumanWinner;
+      MatchResultRecord game, int index, ThemeProvider themeProvider) {
+    final l10n = context.l10n;
+    final won = game.isWin;
     final isRed = themeProvider.isRedTheme;
 
     return Container(
@@ -443,7 +487,10 @@ class _GameHistoryPageState extends State<GameHistoryPage>
             ? LinearGradient(
                 colors: isRed
                     ? [AppColors.goldOpacity(0.12), AppColors.goldOpacity(0.04)]
-                    : [AppColors.goldOpacity(0.08), AppColors.goldOpacity(0.02)],
+                    : [
+                        AppColors.goldOpacity(0.08),
+                        AppColors.goldOpacity(0.02)
+                      ],
               )
             : null,
         color: won
@@ -509,7 +556,11 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                 Row(
                   children: [
                     Text(
-                      won ? 'Victoire' : 'Défaite',
+                      won
+                          ? l10n.termVictory
+                          : game.isAbandoned
+                              ? l10n.statsAbandoned
+                              : l10n.termDefeat,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -527,7 +578,7 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        _difficultyLabel(game.aiDifficulty),
+                        _difficultyLabel(context, game),
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w500,
@@ -542,7 +593,7 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                   children: [
                     // Score
                     Text(
-                      '${game.humanScore}',
+                      '${game.playerScore}',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w900,
@@ -557,7 +608,7 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                       ),
                     ),
                     Text(
-                      '${game.aiScore}',
+                      '${game.opponentScore}',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w900,
@@ -567,12 +618,11 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                     const SizedBox(width: 14),
 
                     // Chkobbas
-                    if (game.humanChkobbas > 0) ...[
-                      Icon(Icons.auto_awesome,
-                          size: 13, color: AppColors.gold),
+                    if (game.chkobbas > 0) ...[
+                      Icon(Icons.auto_awesome, size: 13, color: AppColors.gold),
                       const SizedBox(width: 3),
                       Text(
-                        '${game.humanChkobbas}',
+                        '${game.chkobbas}',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppColors.gold,
@@ -583,11 +633,11 @@ class _GameHistoryPageState extends State<GameHistoryPage>
                     ],
 
                     // Rounds
-                    Icon(Icons.loop, size: 12,
-                        color: themeProvider.secondaryTextColor),
+                    Icon(Icons.loop,
+                        size: 12, color: themeProvider.secondaryTextColor),
                     const SizedBox(width: 3),
                     Text(
-                      '${game.roundsPlayed} manches',
+                      '${game.roundsPlayed} ${l10n.statsRoundsPlayed}',
                       style: TextStyle(
                         fontSize: 11,
                         color: themeProvider.secondaryTextColor,
@@ -604,7 +654,7 @@ class _GameHistoryPageState extends State<GameHistoryPage>
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                _timeAgo(game.date),
+                _timeAgo(game.playedAt),
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w500,
@@ -613,7 +663,7 @@ class _GameHistoryPageState extends State<GameHistoryPage>
               ),
               const SizedBox(height: 4),
               Text(
-                'Cible: ${game.targetScore}',
+                l10n.hudTargetScore(game.targetScore),
                 style: TextStyle(
                   fontSize: 9,
                   color: themeProvider.secondaryTextColor.withAlpha(120),

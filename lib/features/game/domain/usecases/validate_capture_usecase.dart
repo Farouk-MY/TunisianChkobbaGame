@@ -45,7 +45,8 @@ class ValidateCaptureUseCase {
     );
 
     if (!isValid) {
-      throw StateError('Invalid capture selection for ${playedCard.getShortName()}');
+      throw StateError(
+          'Invalid capture selection for ${playedCard.getShortName()}');
     }
 
     if (selectedCards.isEmpty) {

@@ -3,13 +3,17 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../domain/entities/player.dart';
+import '../../domain/entities/team.dart';
 
 /// Round / game-end scoreboard displaying all five official Tunisian Chkobba
 /// scoring categories (Cartes, Dinari, 7 de Dinari, Bermila, Chkobba).
 class RoundScoreBoard extends StatefulWidget {
   final Player humanPlayer;
   final Player aiPlayer;
+  final Team? humanTeam;
+  final Team? opponentTeam;
   final bool isGameEnd;
   final bool isHumanWinner;
   final bool isRedTheme;
@@ -21,6 +25,8 @@ class RoundScoreBoard extends StatefulWidget {
     super.key,
     required this.humanPlayer,
     required this.aiPlayer,
+    this.humanTeam,
+    this.opponentTeam,
     this.isGameEnd = false,
     this.isHumanWinner = false,
     this.isRedTheme = true,
@@ -77,11 +83,33 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
     super.dispose();
   }
 
-  List<_ScoreItem> get _scoreItems {
-    final humanSevens = widget.humanPlayer.capturedSevens.length;
-    final aiSevens = widget.aiPlayer.capturedSevens.length;
-    final humanSixes = widget.humanPlayer.capturedSixes.length;
-    final aiSixes = widget.aiPlayer.capturedSixes.length;
+  List<_ScoreItem> _buildScoreItems(BuildContext context) {
+    final l10n = context.l10n;
+    final leftCards = widget.humanTeam?.totalCapturedCards ??
+        widget.humanPlayer.capturedCardCount;
+    final rightCards = widget.opponentTeam?.totalCapturedCards ??
+        widget.aiPlayer.capturedCardCount;
+    final leftDiamonds =
+        widget.humanTeam?.diamondsCount ?? widget.humanPlayer.diamondsCount;
+    final rightDiamonds =
+        widget.opponentTeam?.diamondsCount ?? widget.aiPlayer.diamondsCount;
+    final leftHaya = widget.humanTeam?.hasSevenOfDiamonds ??
+        widget.humanPlayer.hasSevenOfDiamonds;
+    final rightHaya = widget.opponentTeam?.hasSevenOfDiamonds ??
+        widget.aiPlayer.hasSevenOfDiamonds;
+    final humanSevens = widget.humanTeam?.sevenCount ??
+        widget.humanPlayer.capturedSevens.length;
+    final aiSevens = widget.opponentTeam?.sevenCount ??
+        widget.aiPlayer.capturedSevens.length;
+    final humanSixes =
+        widget.humanTeam?.sixCount ?? widget.humanPlayer.capturedSixes.length;
+    final aiSixes =
+        widget.opponentTeam?.sixCount ?? widget.aiPlayer.capturedSixes.length;
+    final leftChkobbas =
+        widget.humanTeam?.chkobbas ?? widget.humanPlayer.chkobbas;
+    final rightChkobbas =
+        widget.opponentTeam?.chkobbas ?? widget.aiPlayer.chkobbas;
+
     final sevensTied = humanSevens == aiSevens;
     final humanWinsBermila =
         humanSevens > aiSevens || (sevensTied && humanSixes > aiSixes);
@@ -91,49 +119,44 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
     return [
       _ScoreItem(
         icon: '📚',
-        label: 'Cartes',
-        humanDisplay: '${widget.humanPlayer.capturedCardCount}',
-        aiDisplay: '${widget.aiPlayer.capturedCardCount}',
-        humanWins: widget.humanPlayer.capturedCardCount >
-            widget.aiPlayer.capturedCardCount,
-        aiWins: widget.aiPlayer.capturedCardCount >
-            widget.humanPlayer.capturedCardCount,
+        label: l10n.categoryCarta,
+        humanDisplay: '$leftCards',
+        aiDisplay: '$rightCards',
+        humanWins: leftCards > rightCards,
+        aiWins: rightCards > leftCards,
       ),
       _ScoreItem(
         icon: '💎',
-        label: 'Dinari',
-        humanDisplay: '${widget.humanPlayer.diamondsCount}',
-        aiDisplay: '${widget.aiPlayer.diamondsCount}',
-        humanWins:
-            widget.humanPlayer.diamondsCount > widget.aiPlayer.diamondsCount,
-        aiWins:
-            widget.aiPlayer.diamondsCount > widget.humanPlayer.diamondsCount,
+        label: l10n.categoryDinari,
+        humanDisplay: '$leftDiamonds',
+        aiDisplay: '$rightDiamonds',
+        humanWins: leftDiamonds > rightDiamonds,
+        aiWins: rightDiamonds > leftDiamonds,
       ),
       _ScoreItem(
         icon: '⭐',
-        label: '7 de Dinari',
-        humanDisplay: widget.humanPlayer.hasSevenOfDiamonds ? '1' : '0',
-        aiDisplay: widget.aiPlayer.hasSevenOfDiamonds ? '1' : '0',
-        humanWins: widget.humanPlayer.hasSevenOfDiamonds &&
-            !widget.aiPlayer.hasSevenOfDiamonds,
-        aiWins: widget.aiPlayer.hasSevenOfDiamonds &&
-            !widget.humanPlayer.hasSevenOfDiamonds,
+        label: l10n.categorySevenDiamonds,
+        humanDisplay: leftHaya ? '1' : '0',
+        aiDisplay: rightHaya ? '1' : '0',
+        humanWins: leftHaya && !rightHaya,
+        aiWins: rightHaya && !leftHaya,
       ),
       _ScoreItem(
         icon: '7️⃣',
-        label: sevensTied ? 'Bermila (7/6)' : 'Bermila (7)',
-        humanDisplay: sevensTied ? '$humanSevens ($humanSixes×6)' : '$humanSevens',
+        label: l10n.categoryBermila,
+        humanDisplay:
+            sevensTied ? '$humanSevens ($humanSixes×6)' : '$humanSevens',
         aiDisplay: sevensTied ? '$aiSevens ($aiSixes×6)' : '$aiSevens',
         humanWins: humanWinsBermila,
         aiWins: aiWinsBermila,
       ),
       _ScoreItem(
         icon: '🏆',
-        label: 'Chkobba',
-        humanDisplay: '${widget.humanPlayer.chkobbas}',
-        aiDisplay: '${widget.aiPlayer.chkobbas}',
-        humanWins: widget.humanPlayer.chkobbas > widget.aiPlayer.chkobbas,
-        aiWins: widget.aiPlayer.chkobbas > widget.humanPlayer.chkobbas,
+        label: l10n.categoryChkobba,
+        humanDisplay: '$leftChkobbas',
+        aiDisplay: '$rightChkobbas',
+        humanWins: leftChkobbas > rightChkobbas,
+        aiWins: rightChkobbas > leftChkobbas,
       ),
     ];
   }
@@ -216,7 +239,7 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
                       vertical: isSmall ? 6 : 8,
                     ),
                     child: Column(
-                      children: _scoreItems
+                      children: _buildScoreItems(context)
                           .map((item) => _buildScoreRow(
                                 item: item,
                                 isSmall: isSmall,
@@ -249,11 +272,13 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
     required Color txt,
     required Color border,
   }) {
+    final l10n = context.l10n;
     final resultText = widget.isGameEnd
-        ? (widget.isHumanWinner ? 'VICTOIRE ! 🎉' : 'DÉFAITE 😔')
-        : 'FIN DE MANCHE';
-    final resultColor =
-        widget.isHumanWinner ? accent : const Color(0xFFE53935);
+        ? (widget.isHumanWinner
+            ? '${l10n.termVictory.toUpperCase()} 🎉'
+            : '${l10n.termDefeat.toUpperCase()} 😔')
+        : l10n.termRound.toUpperCase();
+    final resultColor = widget.isHumanWinner ? accent : const Color(0xFFE53935);
 
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -331,8 +356,12 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
     required Color txt,
     required Color muted,
   }) {
-    final humanLeads = widget.humanPlayer.score >= widget.aiPlayer.score;
-    final aiLeads = widget.aiPlayer.score >= widget.humanPlayer.score;
+    final leftName = widget.humanTeam?.name ?? widget.humanPlayer.name;
+    final rightName = widget.opponentTeam?.name ?? widget.aiPlayer.name;
+    final leftScore = widget.humanTeam?.score ?? widget.humanPlayer.score;
+    final rightScore = widget.opponentTeam?.score ?? widget.aiPlayer.score;
+    final humanLeads = leftScore >= rightScore;
+    final aiLeads = rightScore >= leftScore;
 
     return Padding(
       padding: EdgeInsets.symmetric(
@@ -344,9 +373,10 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
         children: [
           Expanded(
             child: _buildPlayerScore(
-              name: widget.humanPlayer.name.toUpperCase(),
-              score: widget.humanPlayer.score,
-              isHighlighted: widget.isGameEnd ? widget.isHumanWinner : humanLeads,
+              name: leftName.toUpperCase(),
+              score: leftScore,
+              isHighlighted:
+                  widget.isGameEnd ? widget.isHumanWinner : humanLeads,
               isSmall: isSmall,
               accent: accent,
               txt: txt,
@@ -367,8 +397,8 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
           ),
           Expanded(
             child: _buildPlayerScore(
-              name: widget.aiPlayer.name.toUpperCase(),
-              score: widget.aiPlayer.score,
+              name: rightName.toUpperCase(),
+              score: rightScore,
               isHighlighted: widget.isGameEnd ? !widget.isHumanWinner : aiLeads,
               isSmall: isSmall,
               accent: accent,
@@ -532,7 +562,7 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
               children: [
                 Expanded(
                   child: _buildActionButton(
-                    label: 'Rejouer',
+                    label: context.l10n.gamePlayAgainButton,
                     icon: Icons.replay_rounded,
                     onTap: widget.onPlayAgain,
                     isPrimary: true,
@@ -546,7 +576,7 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
                 const SizedBox(width: 10),
                 Expanded(
                   child: _buildActionButton(
-                    label: 'Accueil',
+                    label: context.l10n.gameBackHomeButton,
                     icon: Icons.home_rounded,
                     onTap: widget.onHome,
                     isPrimary: false,
@@ -562,7 +592,7 @@ class _RoundScoreBoardState extends State<RoundScoreBoard>
           : SizedBox(
               width: double.infinity,
               child: _buildActionButton(
-                label: 'Continuer',
+                label: context.l10n.gameNextRoundButton,
                 icon: Icons.arrow_forward_rounded,
                 onTap: widget.onContinue,
                 isPrimary: true,

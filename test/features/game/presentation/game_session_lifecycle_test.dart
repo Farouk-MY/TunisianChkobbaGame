@@ -118,11 +118,15 @@ GameProvider _buildProvider({
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('GameProvider session lifecycle, anti-resurrection & timer controls', () {
-    test('dealing gate locks human play, AI turns, and countdown until completeDealing()', () async {
+  group('GameProvider session lifecycle, anti-resurrection & timer controls',
+      () {
+    test(
+        'dealing gate locks human play, AI turns, and countdown until completeDealing()',
+        () async {
       final music = _TestAudioPlayerAdapter();
       final sfx = List.generate(3, (_) => _TestAudioPlayerAdapter());
-      final audio = AudioService.forTesting(musicPlayer: music, sfxPlayers: sfx);
+      final audio =
+          AudioService.forTesting(musicPlayer: music, sfxPlayers: sfx);
       await audio.initialize();
       await audio.enterGame();
 
@@ -166,10 +170,13 @@ void main() {
       audio.dispose();
     });
 
-    test('exit while AI LiteRT inference is pending prevents stale move, timer, or SFX from resurrecting game', () async {
+    test(
+        'exit while AI LiteRT inference is pending prevents stale move, timer, or SFX from resurrecting game',
+        () async {
       final music = _TestAudioPlayerAdapter();
       final sfx = List.generate(3, (_) => _TestAudioPlayerAdapter());
-      final audio = AudioService.forTesting(musicPlayer: music, sfxPlayers: sfx);
+      final audio =
+          AudioService.forTesting(musicPlayer: music, sfxPlayers: sfx);
       await audio.initialize();
       await audio.enterGame();
 
@@ -214,7 +221,8 @@ void main() {
 
       // Flush SFX from human card placement, then simulate player exiting cleanly via Back button
       await audio.flushSfxQueueForTesting();
-      final sfxPlaysBeforeExit = sfx.fold<int>(0, (sum, p) => sum + p.playedAssets.length);
+      final sfxPlaysBeforeExit =
+          sfx.fold<int>(0, (sum, p) => sum + p.playedAssets.length);
 
       await provider.endGameSession(reason: GameSessionEndReason.backButton);
       expect(provider.isSessionActive, isFalse);
@@ -231,7 +239,8 @@ void main() {
       expect(provider.gameState, isNull);
       expect(provider.isTimerRunning, isFalse);
       expect(audio.currentScene, AudioScene.lobby);
-      final sfxPlaysAfterLateAi = sfx.fold<int>(0, (sum, p) => sum + p.playedAssets.length);
+      final sfxPlaysAfterLateAi =
+          sfx.fold<int>(0, (sum, p) => sum + p.playedAssets.length);
       expect(sfxPlaysAfterLateAi, sfxPlaysBeforeExit);
 
       // Repeated exit calls are idempotent and safe
@@ -243,10 +252,13 @@ void main() {
       audio.dispose();
     });
 
-    test('wall-clock timer counts down, pauses on overlay/lifecycle, and executes mandatory capture on timeout', () async {
+    test(
+        'wall-clock timer counts down, pauses on overlay/lifecycle, and executes mandatory capture on timeout',
+        () async {
       final music = _TestAudioPlayerAdapter();
       final sfx = List.generate(3, (_) => _TestAudioPlayerAdapter());
-      final audio = AudioService.forTesting(musicPlayer: music, sfxPlayers: sfx);
+      final audio =
+          AudioService.forTesting(musicPlayer: music, sfxPlayers: sfx);
       await audio.initialize();
       await audio.enterGame();
 
@@ -304,10 +316,13 @@ void main() {
       audio.dispose();
     });
 
-    test('turnTimeoutSeconds == 0 disables countdown completely and playAgain isolates old delayed AI', () async {
+    test(
+        'turnTimeoutSeconds == 0 disables countdown completely and playAgain isolates old delayed AI',
+        () async {
       final music = _TestAudioPlayerAdapter();
       final sfx = List.generate(3, (_) => _TestAudioPlayerAdapter());
-      final audio = AudioService.forTesting(musicPlayer: music, sfxPlayers: sfx);
+      final audio =
+          AudioService.forTesting(musicPlayer: music, sfxPlayers: sfx);
       await audio.initialize();
       await audio.enterGame();
 
@@ -353,7 +368,8 @@ void main() {
       final session1Id = provider.activeSessionId;
 
       // Restart into Session 2 before Session 1 finishes
-      await provider.playAgain(waitForDealing: false, autoScheduleAITurn: false);
+      await provider.playAgain(
+          waitForDealing: false, autoScheduleAITurn: false);
       final session2Id = provider.activeSessionId;
       expect(session2Id, isNot(session1Id));
       expect(provider.gameState!.players[0].hand.length, 3);

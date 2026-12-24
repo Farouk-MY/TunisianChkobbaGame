@@ -30,8 +30,7 @@ class Card extends Equatable {
   int get value => GameConstants.getCardValue(rank);
 
   /// Check if this card is the special 7 of Diamonds
-  bool get isSevenOfDiamonds =>
-      rank == 7 && suit == GameConstants.diamonds;
+  bool get isSevenOfDiamonds => rank == 7 && suit == GameConstants.diamonds;
 
   /// Check if this card is a seven (for Bermila scoring)
   bool get isSeven => rank == 7;

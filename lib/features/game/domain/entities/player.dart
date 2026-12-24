@@ -5,9 +5,9 @@ import 'card.dart';
 
 /// Player type enumeration
 enum PlayerType {
-  human,    // Human player
-  ai,       // AI opponent
-  online,   // Online multiplayer opponent
+  human, // Human player
+  ai, // AI opponent
+  online, // Online multiplayer opponent
 }
 
 /// Represents a player in the Chkobba game
@@ -290,7 +290,7 @@ class Player extends Equatable {
       id: map['id'] as String,
       name: map['name'] as String,
       type: PlayerType.values.firstWhere(
-            (e) => e.toString().split('.').last == map['type'],
+        (e) => e.toString().split('.').last == map['type'],
       ),
       hand: (map['hand'] as List<dynamic>)
           .map((cardMap) => Card.fromMap(cardMap as Map<String, dynamic>))
@@ -310,17 +310,17 @@ class Player extends Equatable {
 
   @override
   List<Object?> get props => [
-    id,
-    name,
-    type,
-    hand,
-    capturedCards,
-    chkobbas,
-    score,
-    avatarUrl,
-    isCurrentTurn,
-    aiDifficulty,
-  ];
+        id,
+        name,
+        type,
+        hand,
+        capturedCards,
+        chkobbas,
+        score,
+        avatarUrl,
+        isCurrentTurn,
+        aiDifficulty,
+      ];
 
   @override
   String toString() => 'Player($name, Score: $score, Cards: $handSize)';

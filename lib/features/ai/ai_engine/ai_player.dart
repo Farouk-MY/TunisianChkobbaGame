@@ -7,15 +7,18 @@ import '../../game/domain/entities/card.dart';
 import '../../game/domain/entities/game_state.dart';
 import '../../game/domain/usecases/validate_capture_usecase.dart';
 import 'ai_legal_move_generator.dart';
+import 'ai_personality.dart';
 import 'ai_tactical_evaluator.dart';
 import 'chkobba_feature_encoder.dart';
 import 'chkobba_model_runner.dart';
 import 'litert_model_runner.dart';
 
-/// Rule-compliant AI Player supporting Easy, Medium (trained `.tflite` policy),
-/// and Hard/Expert (`.tflite` + bounded observable-only determinized search).
+/// Rule-compliant AI Player supporting Easy (beginner), Medium (trained `.tflite`
+/// policy), Hard (`.tflite` + strategic tactical boost + 2-ply lookahead), and
+/// Expert (deep determinized lookahead + public opponent modeling + exact endgame solver).
 class AIPlayer {
   final String difficulty;
+  final AiPersonality personality;
   final Random _random;
   final AiLegalMoveGenerator _moveGenerator;
   final ChkobbaModelRunner _modelRunner;
@@ -25,6 +28,7 @@ class AIPlayer {
 
   AIPlayer({
     this.difficulty = GameConstants.aiMedium,
+    this.personality = AiPersonality.respectful,
     Random? random,
     ValidateCaptureUseCase? validateCaptureUseCase,
     ChkobbaModelRunner? modelRunner,
@@ -118,7 +122,10 @@ class AIPlayer {
           modelRunner: _modelRunner,
           determinizations: 4,
           random: _random,
-          maxBudgetMs: 60,
+          maxBudgetMs: 65,
+          useStrategicBoost: true,
+          enableExactEndgame: false,
+          personality: personality,
         );
 
       case GameConstants.aiExpert:
@@ -129,7 +136,10 @@ class AIPlayer {
           modelRunner: _modelRunner,
           determinizations: 8,
           random: _random,
-          maxBudgetMs: 100,
+          maxBudgetMs: 110,
+          useStrategicBoost: true,
+          enableExactEndgame: true,
+          personality: personality,
         );
 
       default:

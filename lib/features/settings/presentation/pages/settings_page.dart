@@ -4,11 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/game_constants.dart';
+import '../../../../core/localization/app_localization_config.dart';
+import '../../../../core/localization/locale_provider.dart';
 import '../../../../core/theme/theme_provider.dart';
+import '../../../../core/services/app_settings_provider.dart';
 import '../../../../core/services/audio_service.dart';
 import '../../../../core/services/game_history_service.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/profile_service.dart';
+import '../../../profile/data/services/statistics_service.dart';
 
 /// Settings page — audio, visuals, and game preferences.
 class SettingsPage extends StatefulWidget {
@@ -26,9 +30,6 @@ class _SettingsPageState extends State<SettingsPage> {
   double _musicVolume = 0.55;
   double _sfxVolume = 0.80;
   String _voiceGender = 'male';
-  bool _timerEnabled = true;
-  int _timerDuration = 60;
-  String _defaultDifficulty = GameConstants.aiMedium;
 
   @override
   void initState() {
@@ -53,6 +54,11 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _voiceGender = gender);
     _audioService.setVoiceGender(gender);
     _audioService.playVoicePreview(genderOverride: gender);
+    try {
+      context
+          .read<AppSettingsProvider>()
+          .setPreferredMascot(gender == 'female' ? 'queen' : 'king');
+    } catch (_) {}
     final auth = context.read<AuthService>();
     final profile = context.read<ProfileService>();
     if (auth.userId != null) {
@@ -62,6 +68,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Consumer<ThemeProvider>(
       builder: (context, themeProvider, child) {
         final isRed = themeProvider.isRedTheme;
@@ -70,7 +77,8 @@ class _SettingsPageState extends State<SettingsPage> {
         return Scaffold(
           body: Container(
             decoration: BoxDecoration(
-              gradient: isRed ? AppColors.primaryGradient : AppColors.whiteGradient,
+              gradient:
+                  isRed ? AppColors.primaryGradient : AppColors.whiteGradient,
             ),
             child: SafeArea(
               child: Column(
@@ -80,12 +88,12 @@ class _SettingsPageState extends State<SettingsPage> {
                     child: LayoutBuilder(
                       builder: (context, constraints) {
                         final audioSection = _buildSection(
-                          'Audio & Voix',
+                          l10n.settingsSectionAudioVoice,
                           Icons.volume_up,
                           [
                             _buildSwitchTile(
-                              'Musique de fond',
-                              'Ambiance musicale',
+                              l10n.settingsBackgroundMusic,
+                              l10n.settingsBackgroundMusicSubtitle,
                               Icons.library_music,
                               _musicEnabled,
                               (val) {
@@ -95,7 +103,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               themeProvider,
                             ),
                             _buildVolumeSlider(
-                              'Volume musique',
+                              l10n.settingsMusicVolume,
                               Icons.music_note,
                               _musicVolume,
                               (val) {
@@ -110,10 +118,12 @@ class _SettingsPageState extends State<SettingsPage> {
                               },
                               themeProvider,
                               accent,
+                              sliderKey:
+                                  const ValueKey('slider_Volume musique'),
                             ),
                             _buildSwitchTile(
-                              'Effets sonores',
-                              'Sons des cartes et actions',
+                              l10n.settingsSoundEffects,
+                              l10n.settingsSoundEffectsSubtitle,
                               Icons.surround_sound,
                               _soundEnabled,
                               (val) {
@@ -123,7 +133,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               themeProvider,
                             ),
                             _buildVolumeSlider(
-                              'Volume effets',
+                              l10n.settingsEffectsVolume,
                               Icons.graphic_eq,
                               _sfxVolume,
                               (val) {
@@ -132,11 +142,12 @@ class _SettingsPageState extends State<SettingsPage> {
                               },
                               themeProvider,
                               accent,
+                              sliderKey: const ValueKey('slider_Volume effets'),
                             ),
                             _buildVoiceGenderSelector(themeProvider, accent),
                             _buildSwitchTile(
-                              'Vibrations',
-                              'Retour haptique sur les actions',
+                              l10n.settingsVibration,
+                              l10n.settingsVibrationSubtitle,
                               Icons.vibration,
                               _vibrationEnabled,
                               (val) {
@@ -150,35 +161,85 @@ class _SettingsPageState extends State<SettingsPage> {
                         );
 
                         final appearanceSection = _buildSection(
-                          'Apparence',
+                          l10n.settingsSectionAppearance,
                           Icons.palette,
-                          [_buildThemeToggle(themeProvider)],
+                          [
+                            _buildThemeToggle(themeProvider),
+                            Divider(
+                              height: 1,
+                              color: isRed
+                                  ? Colors.white.withAlpha(22)
+                                  : AppColors.grey200,
+                              indent: 16,
+                              endIndent: 16,
+                            ),
+                            _buildLanguageSelector(themeProvider, accent),
+                          ],
                           themeProvider,
                         );
 
-                        final accountSection = _buildAccountSection(themeProvider);
+                        final accountSection =
+                            _buildAccountSection(themeProvider);
+                        final appSettings =
+                            context.watch<AppSettingsProvider>();
 
                         final gameSection = _buildSection(
-                          'Jeu',
+                          l10n.settingsSectionGame,
                           Icons.games,
                           [
                             _buildSwitchTile(
-                              'Timer par tour',
-                              'Limite de temps pour chaque tour',
+                              l10n.settingsTurnTimer,
+                              l10n.settingsTurnTimerSubtitle,
                               Icons.timer,
-                              _timerEnabled,
-                              (val) => setState(() => _timerEnabled = val),
+                              appSettings.timerEnabled,
+                              (val) => appSettings.setTimerEnabled(val),
                               themeProvider,
                             ),
-                            if (_timerEnabled)
-                              _buildTimerSlider(themeProvider),
-                            _buildDifficultySelector(themeProvider),
+                            if (appSettings.timerEnabled)
+                              _buildTimerDurationSelector(
+                                themeProvider,
+                                appSettings,
+                              ),
+                            _buildDifficultySelector(
+                              themeProvider,
+                              appSettings,
+                            ),
+                            _buildAiPersonalitySelector(
+                              themeProvider,
+                              appSettings,
+                            ),
+                            _buildSwitchTile(
+                              l10n.settingsReactionsEnabled,
+                              l10n.settingsReactionsSubtitle,
+                              Icons.emoji_emotions_outlined,
+                              appSettings.reactionsEnabled,
+                              (val) => appSettings.setReactionsEnabled(val),
+                              themeProvider,
+                            ),
+                            if (appSettings.reactionsEnabled)
+                              _buildMascotSelector(themeProvider, appSettings),
+                            _buildSwitchTile(
+                              l10n.settingsReducedMotion,
+                              l10n.settingsReducedMotionSubtitle,
+                              Icons.motion_photos_paused_outlined,
+                              appSettings.reducedMotion,
+                              (val) => appSettings.setReducedMotion(val),
+                              themeProvider,
+                            ),
+                            _buildSwitchTile(
+                              l10n.settingsChatMute,
+                              l10n.settingsChatMuteSubtitle,
+                              Icons.speaker_notes_off_outlined,
+                              appSettings.chatMuted,
+                              (val) => appSettings.setChatMuted(val),
+                              themeProvider,
+                            ),
                           ],
                           themeProvider,
                         );
 
                         final dataSection = _buildSection(
-                          'Données',
+                          l10n.settingsSectionData,
                           Icons.storage,
                           [
                             _buildResetStatsButton(themeProvider),
@@ -187,11 +248,21 @@ class _SettingsPageState extends State<SettingsPage> {
                         );
 
                         final aboutSection = _buildSection(
-                          'À propos',
+                          l10n.settingsSectionAbout,
                           Icons.info_outline,
                           [
-                            _buildInfoTile('Version', '1.0.0', Icons.code, themeProvider),
-                            _buildInfoTile('Développeur', 'Chkobba Team', Icons.person, themeProvider),
+                            _buildInfoTile(
+                              l10n.settingsVersionLabel,
+                              '1.0.0',
+                              Icons.code,
+                              themeProvider,
+                            ),
+                            _buildInfoTile(
+                              l10n.settingsDeveloperLabel,
+                              'Chkobba Team',
+                              Icons.person,
+                              themeProvider,
+                            ),
                           ],
                           themeProvider,
                         );
@@ -205,7 +276,8 @@ class _SettingsPageState extends State<SettingsPage> {
                               children: [
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
                                     children: [
                                       audioSection,
                                       const SizedBox(height: 18),
@@ -216,7 +288,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                 const SizedBox(width: 18),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
                                     children: [
                                       accountSection,
                                       const SizedBox(height: 18),
@@ -269,6 +342,7 @@ class _SettingsPageState extends State<SettingsPage> {
   // └─────────────────────────────────────────────────────────────────┘
 
   Widget _buildHeader(ThemeProvider themeProvider) {
+    final l10n = context.l10n;
     return Container(
       padding: const EdgeInsets.all(20),
       child: Row(
@@ -279,7 +353,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(width: 8),
           Text(
-            'Paramètres',
+            l10n.settingsTitle,
             style: TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.bold,
@@ -309,7 +383,9 @@ class _SettingsPageState extends State<SettingsPage> {
             Icon(
               icon,
               size: 20,
-              color: themeProvider.isRedTheme ? AppColors.gold : AppColors.primaryRed,
+              color: themeProvider.isRedTheme
+                  ? AppColors.gold
+                  : AppColors.primaryRed,
             ),
             const SizedBox(width: 8),
             Text(
@@ -355,13 +431,15 @@ class _SettingsPageState extends State<SettingsPage> {
   // └─────────────────────────────────────────────────────────────────┘
 
   Widget _buildThemeToggle(ThemeProvider themeProvider) {
+    final l10n = context.l10n;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Row(
         children: [
           Icon(
             Icons.brightness_6,
-            color: themeProvider.isRedTheme ? AppColors.gold : AppColors.grey600,
+            color:
+                themeProvider.isRedTheme ? AppColors.gold : AppColors.grey600,
           ),
           const SizedBox(width: 16),
           Expanded(
@@ -369,7 +447,7 @@ class _SettingsPageState extends State<SettingsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Thème',
+                  l10n.settingsThemeTitle,
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w500,
@@ -377,7 +455,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
                 Text(
-                  themeProvider.isRedTheme ? 'Mode sombre rouge' : 'Mode clair',
+                  themeProvider.isRedTheme
+                      ? l10n.settingsThemeRed
+                      : l10n.settingsThemeWhite,
                   style: TextStyle(
                     fontSize: 12,
                     color: themeProvider.secondaryTextColor,
@@ -387,6 +467,77 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           _buildThemeSwitcher(themeProvider),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLanguageSelector(ThemeProvider themeProvider, Color accent) {
+    final l10n = context.l10n;
+    final localeProvider = context.watch<LocaleProvider>();
+    final currentCode = localeProvider.languageCode;
+    final isRed = themeProvider.isRedTheme;
+    final options = <(String code, String label)>[
+      ('en', l10n.languageNameEn),
+      ('fr', l10n.languageNameFr),
+      ('aeb', l10n.languageNameAeb),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.language, color: accent, size: 20),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.settingsLanguageTitle,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: themeProvider.textColor,
+                      ),
+                    ),
+                    Text(
+                      l10n.settingsLanguageSubtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: themeProvider.secondaryTextColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (var i = 0; i < options.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: _voiceChip(
+                    key: ValueKey('locale_chip_${options[i].$1}'),
+                    label: options[i].$2,
+                    selected: currentCode == options[i].$1,
+                    isRed: isRed,
+                    accent: accent,
+                    txt: themeProvider.textColor,
+                    onTap: () {
+                      _audioService.playButtonTap();
+                      localeProvider.setLocaleByCode(options[i].$1);
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
         ],
       ),
     );
@@ -426,7 +577,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: Icon(
                   themeProvider.isRedTheme ? Icons.dark_mode : Icons.light_mode,
                   size: 16,
-                  color: themeProvider.isRedTheme ? AppColors.primaryRed : AppColors.gold,
+                  color: themeProvider.isRedTheme
+                      ? AppColors.primaryRed
+                      : AppColors.gold,
                 ),
               ),
             ),
@@ -501,8 +654,9 @@ class _SettingsPageState extends State<SettingsPage> {
     double value,
     ValueChanged<double> onChanged,
     ThemeProvider themeProvider,
-    Color accent,
-  ) {
+    Color accent, {
+    Key? sliderKey,
+  }) {
     final isRed = themeProvider.isRedTheme;
     final percent = (value * 100).round();
 
@@ -550,7 +704,7 @@ class _SettingsPageState extends State<SettingsPage> {
               overlayColor: accent.withAlpha(40),
             ),
             child: Slider(
-              key: ValueKey('slider_$label'),
+              key: sliderKey ?? ValueKey('slider_$label'),
               value: value,
               min: 0.0,
               max: 1.0,
@@ -563,6 +717,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _buildVoiceGenderSelector(ThemeProvider themeProvider, Color accent) {
+    final l10n = context.l10n;
     final isRed = themeProvider.isRedTheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
@@ -575,7 +730,7 @@ class _SettingsPageState extends State<SettingsPage> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Voix Chkobba & El Haya',
+                  l10n.settingsVoiceChkobbaHaya,
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
@@ -591,7 +746,7 @@ class _SettingsPageState extends State<SettingsPage> {
               Expanded(
                 child: _voiceChip(
                   key: const ValueKey('voice_male_chip'),
-                  label: '♂ Homme',
+                  label: l10n.settingsVoiceMale,
                   selected: _voiceGender == 'male',
                   isRed: isRed,
                   accent: accent,
@@ -603,7 +758,7 @@ class _SettingsPageState extends State<SettingsPage> {
               Expanded(
                 child: _voiceChip(
                   key: const ValueKey('voice_female_chip'),
-                  label: '♀ Femme',
+                  label: l10n.settingsVoiceFemale,
                   selected: _voiceGender == 'female',
                   isRed: isRed,
                   accent: accent,
@@ -662,64 +817,50 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   // ┌─────────────────────────────────────────────────────────────────┐
-  //  TIMER SLIDER
+  //  TIMER DURATION CHIPS (30 / 45 / 60s)
   // └─────────────────────────────────────────────────────────────────┘
 
-  Widget _buildTimerSlider(ThemeProvider themeProvider) {
+  Widget _buildTimerDurationSelector(
+    ThemeProvider themeProvider,
+    AppSettingsProvider appSettings,
+  ) {
+    final l10n = context.l10n;
+    const options = [30, 45, 60];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Durée du timer',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: themeProvider.secondaryTextColor,
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppColors.goldOpacity(0.2),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '${_timerDuration}s',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.gold,
-                  ),
-                ),
-              ),
-            ],
+          Text(
+            l10n.settingsTimerDuration,
+            style: TextStyle(
+              fontSize: 13,
+              color: themeProvider.secondaryTextColor,
+            ),
           ),
-          Slider(
-            value: _timerDuration.toDouble(),
-            min: 30,
-            max: 120,
-            divisions: 6,
-            activeColor: AppColors.gold,
-            inactiveColor:
-                themeProvider.isRedTheme ? Colors.white24 : AppColors.grey200,
-            onChanged: (val) => setState(() => _timerDuration = val.round()),
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('30s',
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: themeProvider.secondaryTextColor)),
-              Text('120s',
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: themeProvider.secondaryTextColor)),
-            ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: options.map((sec) {
+              final selected = appSettings.timerDurationSeconds == sec;
+              return ChoiceChip(
+                label: Text(l10n.settingsTimerSeconds(sec)),
+                selected: selected,
+                selectedColor: AppColors.gold,
+                backgroundColor: themeProvider.isRedTheme
+                    ? Colors.white.withAlpha(24)
+                    : AppColors.grey100,
+                labelStyle: TextStyle(
+                  color: selected ? AppColors.darkRed : themeProvider.textColor,
+                  fontWeight: FontWeight.w600,
+                ),
+                onSelected: (_) {
+                  _audioService.playButtonTap();
+                  appSettings.setTimerDurationSeconds(sec);
+                },
+              );
+            }).toList(),
           ),
         ],
       ),
@@ -730,12 +871,16 @@ class _SettingsPageState extends State<SettingsPage> {
   //  DIFFICULTY SELECTOR
   // └─────────────────────────────────────────────────────────────────┘
 
-  Widget _buildDifficultySelector(ThemeProvider themeProvider) {
+  Widget _buildDifficultySelector(
+    ThemeProvider themeProvider,
+    AppSettingsProvider appSettings,
+  ) {
+    final l10n = context.l10n;
     final difficulties = [
-      (GameConstants.aiEasy, 'Facile', '🌱'),
-      (GameConstants.aiMedium, 'Moyen', '🎯'),
-      (GameConstants.aiHard, 'Difficile', '🔥'),
-      (GameConstants.aiExpert, 'Expert', '👑'),
+      (GameConstants.aiEasy, l10n.settingsDifficultyEasy, '🌱'),
+      (GameConstants.aiMedium, l10n.settingsDifficultyMedium, '🎯'),
+      (GameConstants.aiHard, l10n.settingsDifficultyHard, '🔥'),
+      (GameConstants.aiExpert, l10n.settingsDifficultyExpert, '👑'),
     ];
 
     return Padding(
@@ -747,11 +892,13 @@ class _SettingsPageState extends State<SettingsPage> {
             children: [
               Icon(
                 Icons.psychology,
-                color: themeProvider.isRedTheme ? AppColors.gold : AppColors.grey600,
+                color: themeProvider.isRedTheme
+                    ? AppColors.gold
+                    : AppColors.grey600,
               ),
               const SizedBox(width: 16),
               Text(
-                'Difficulté IA par défaut',
+                l10n.settingsDefaultAiDifficulty,
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w500,
@@ -765,16 +912,16 @@ class _SettingsPageState extends State<SettingsPage> {
             spacing: 8,
             runSpacing: 8,
             children: difficulties.map((diff) {
-              final isSelected = _defaultDifficulty == diff.$1;
+              final isSelected = appSettings.defaultAiDifficulty == diff.$1;
               return GestureDetector(
                 onTap: () {
                   _audioService.playButtonTap();
-                  setState(() => _defaultDifficulty = diff.$1);
+                  appSettings.setDefaultAiDifficulty(diff.$1);
                 },
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   decoration: BoxDecoration(
                     color: isSelected
                         ? AppColors.gold
@@ -793,8 +940,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(diff.$3,
-                          style: const TextStyle(fontSize: 14)),
+                      Text(diff.$3, style: const TextStyle(fontSize: 14)),
                       const SizedBox(width: 6),
                       Text(
                         diff.$2,
@@ -809,6 +955,124 @@ class _SettingsPageState extends State<SettingsPage> {
                     ],
                   ),
                 ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAiPersonalitySelector(
+    ThemeProvider themeProvider,
+    AppSettingsProvider appSettings,
+  ) {
+    final l10n = context.l10n;
+    final items = [
+      ('calm', l10n.personalityCalm),
+      ('competitive', l10n.personalityCompetitive),
+      ('confident', l10n.personalityConfident),
+      ('playful', l10n.personalityPlayful),
+      ('respectful', l10n.personalityRespectful),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.settingsAiPersonality,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: themeProvider.textColor,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: items.map((entry) {
+              final selected = appSettings.aiPersonality == entry.$1;
+              return ChoiceChip(
+                label: Text(entry.$2),
+                selected: selected,
+                selectedColor: AppColors.gold,
+                backgroundColor: themeProvider.isRedTheme
+                    ? Colors.white.withAlpha(24)
+                    : AppColors.grey100,
+                labelStyle: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? AppColors.darkRed : themeProvider.textColor,
+                ),
+                onSelected: (_) {
+                  _audioService.playButtonTap();
+                  appSettings.setAiPersonality(entry.$1);
+                },
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMascotSelector(
+    ThemeProvider themeProvider,
+    AppSettingsProvider appSettings,
+  ) {
+    final l10n = context.l10n;
+    final choices = [
+      ('king', l10n.settingsMascotKing),
+      ('queen', l10n.settingsMascotQueen),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.settingsMascotChoice,
+            style: TextStyle(
+              fontSize: 13,
+              color: themeProvider.secondaryTextColor,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: choices.map((c) {
+              final selected = appSettings.preferredMascot == c.$1;
+              return ChoiceChip(
+                label: Text(c.$2),
+                selected: selected,
+                selectedColor: AppColors.gold,
+                backgroundColor: themeProvider.isRedTheme
+                    ? Colors.white.withAlpha(24)
+                    : AppColors.grey100,
+                labelStyle: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? AppColors.darkRed : themeProvider.textColor,
+                ),
+                onSelected: (_) {
+                  _audioService.playButtonTap();
+                  appSettings.setPreferredMascot(c.$1);
+                  final mappedGender = c.$1 == 'queen' ? 'female' : 'male';
+                  setState(() => _voiceGender = mappedGender);
+                  _audioService.setVoiceGender(mappedGender);
+                  try {
+                    final auth = context.read<AuthService>();
+                    final profile = context.read<ProfileService>();
+                    if (auth.userId != null) {
+                      profile.updateGender(auth.userId!, mappedGender);
+                    }
+                  } catch (_) {}
+                },
               );
             }).toList(),
           ),
@@ -833,7 +1097,8 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           Icon(
             icon,
-            color: themeProvider.isRedTheme ? Colors.white54 : AppColors.grey500,
+            color:
+                themeProvider.isRedTheme ? Colors.white54 : AppColors.grey500,
           ),
           const SizedBox(width: 16),
           Text(
@@ -857,6 +1122,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _buildResetStatsButton(ThemeProvider themeProvider) {
+    final l10n = context.l10n;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: InkWell(
@@ -871,14 +1137,15 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           child: Row(
             children: [
-              const Icon(Icons.delete_outline, color: Colors.redAccent, size: 22),
+              const Icon(Icons.delete_outline,
+                  color: Colors.redAccent, size: 22),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Réinitialiser les statistiques',
+                      l10n.settingsResetStats,
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
@@ -887,7 +1154,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Supprimer l\'historique et remettre les stats à zéro',
+                      l10n.settingsResetStatsSubtitle,
                       style: TextStyle(
                         fontSize: 11,
                         color: themeProvider.secondaryTextColor,
@@ -896,7 +1163,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right, color: Colors.redAccent, size: 20),
+              const Icon(Icons.chevron_right,
+                  color: Colors.redAccent, size: 20),
             ],
           ),
         ),
@@ -905,26 +1173,27 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _confirmResetStats(ThemeProvider themeProvider) {
+    final l10n = context.l10n;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: themeProvider.isRedTheme
-            ? const Color(0xFF1A0A12)
-            : Colors.white,
+        backgroundColor:
+            themeProvider.isRedTheme ? const Color(0xFF1A0A12) : Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Text(
-          'Réinitialiser ?',
+          l10n.settingsResetDialogTitle,
           style: TextStyle(color: themeProvider.textColor),
         ),
         content: Text(
-          'Toutes vos statistiques et votre historique de parties seront supprimés. Cette action est irréversible.',
-          style: TextStyle(color: themeProvider.secondaryTextColor, fontSize: 13),
+          l10n.settingsResetDialogBody,
+          style:
+              TextStyle(color: themeProvider.secondaryTextColor, fontSize: 13),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: Text(
-              'Annuler',
+              l10n.commonCancel,
               style: TextStyle(color: themeProvider.secondaryTextColor),
             ),
           ),
@@ -933,10 +1202,13 @@ class _SettingsPageState extends State<SettingsPage> {
               Navigator.pop(ctx);
               await GameHistoryService.clearHistory();
               await GameHistoryService.resetStats();
+              if (mounted) {
+                await context.read<StatisticsService>().clearCurrentBucket();
+              }
               if (!mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: const Text('Statistiques reinitialisees'),
+                  content: Text(l10n.settingsStatsResetDone),
                   backgroundColor: themeProvider.isRedTheme
                       ? AppColors.primaryRed
                       : AppColors.grey900,
@@ -946,9 +1218,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               );
             },
-            child: const Text(
-              'Supprimer',
-              style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold),
+            child: Text(
+              l10n.commonDelete,
+              style: const TextStyle(
+                  color: Colors.redAccent, fontWeight: FontWeight.bold),
             ),
           ),
         ],
@@ -961,6 +1234,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final auth = context.watch<AuthService>();
     if (!auth.isAuthenticated) return const SizedBox.shrink();
 
+    final l10n = context.l10n;
     final profile = context.watch<ProfileService>();
     final isRed = themeProvider.isRedTheme;
 
@@ -976,7 +1250,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             const SizedBox(width: 8),
             Text(
-              'Compte',
+              l10n.settingsSectionAccount,
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
@@ -1022,15 +1296,51 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
                 subtitle: Text(
-                  auth.email.isNotEmpty ? auth.email : 'Compte anonyme',
+                  auth.email.isNotEmpty
+                      ? auth.email
+                      : l10n.settingsAnonymousAccount,
                   style: TextStyle(
                     color: themeProvider.secondaryTextColor,
                     fontSize: 12,
                   ),
                 ),
-                trailing: Icon(Icons.chevron_right, color: themeProvider.secondaryTextColor),
+                trailing: Icon(Icons.chevron_right,
+                    color: themeProvider.secondaryTextColor),
                 onTap: () => Navigator.pushNamed(context, '/profile'),
               ),
+              if (auth.isAnonymous)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: InkWell(
+                    onTap: () => Navigator.pushNamed(context, '/login'),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.goldOpacity(0.14),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.goldOpacity(0.4)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.upgrade_rounded,
+                              color: AppColors.gold, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              l10n.loginUpgradeGuestBanner,
+                              style: TextStyle(
+                                color: themeProvider.textColor,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               Divider(
                 height: 1,
                 color: isRed ? AppColors.whiteOpacity(0.1) : AppColors.grey200,
@@ -1046,9 +1356,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     onPressed: () => _confirmLogout(themeProvider),
                     icon: const Icon(Icons.logout_rounded,
                         color: Colors.white, size: 20),
-                    label: const Text(
-                      'Se déconnecter',
-                      style: TextStyle(
+                    label: Text(
+                      l10n.settingsLogoutButton,
+                      style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
                         fontSize: 15,
@@ -1059,8 +1369,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14)),
                       elevation: 3,
-                      shadowColor:
-                          AppColors.primaryRed.withValues(alpha: 0.5),
+                      shadowColor: AppColors.primaryRed.withValues(alpha: 0.5),
                     ),
                   ),
                 ),
@@ -1073,31 +1382,34 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _confirmLogout(ThemeProvider themeProvider) async {
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: themeProvider.isRedTheme ? AppColors.darkRed : AppColors.white,
+        backgroundColor:
+            themeProvider.isRedTheme ? AppColors.darkRed : AppColors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Deconnexion',
+        title: Text(l10n.settingsLogoutDialogTitle,
             style: TextStyle(
                 color: themeProvider.textColor, fontWeight: FontWeight.bold)),
         content: Text(
-          'Voulez-vous vraiment vous deconnecter ?',
+          l10n.settingsLogoutDialogBody,
           style: TextStyle(color: themeProvider.secondaryTextColor),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Annuler'),
+            child: Text(l10n.commonCancel),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primaryRed,
               foregroundColor: AppColors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10)),
             ),
-            child: const Text('Deconnecter'),
+            child: Text(l10n.settingsLogoutConfirm),
           ),
         ],
       ),
@@ -1115,7 +1427,9 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erreur: ${e.toString().split(']').last.trim()}')),
+          SnackBar(
+              content: Text(l10n
+                  .commonErrorMessage(e.toString().split(']').last.trim()))),
         );
       }
     }

@@ -75,7 +75,46 @@ class PlayCardUseCase {
     // End the round (gives remaining cards to last capturer)
     var updatedState = gameState.endRound();
 
-    // Calculate scores
+    if (updatedState.isTeamMode) {
+      final teamRoundScores = calculateScoreUseCase.calculateTeamRoundScores(
+        updatedState.players,
+        updatedState.teams,
+      );
+
+      final updatedTeams = [
+        for (final team in updatedState.teams)
+          team
+              .syncFromPlayers(updatedState.players)
+              .addScore(teamRoundScores.getTotalScore(team.id)),
+      ];
+
+      final updatedPlayers = updatedState.players.map((player) {
+        final team = updatedTeams.firstWhere((t) => t.hasPlayer(player.id));
+        return player.updateScore(team.score);
+      }).toList();
+
+      updatedState = updatedState.copyWith(
+        players: updatedPlayers,
+        teams: updatedTeams,
+      );
+
+      final winnerTeamId = calculateScoreUseCase.checkTeamWinner(
+        updatedTeams,
+        updatedState.targetScore,
+      );
+
+      if (winnerTeamId != null) {
+        final winningTeam =
+            updatedTeams.firstWhere((t) => t.id == winnerTeamId);
+        updatedState = updatedState.endGame(
+          winningTeam.player1.id,
+          winnerTeamId: winnerTeamId,
+        );
+      }
+      return updatedState;
+    }
+
+    // Calculate scores (1v1 / non-team)
     final roundScores = calculateScoreUseCase.calculateRoundScores(
       updatedState.players,
     );

@@ -134,7 +134,8 @@ class _NativeLiteRtSession implements LiteRtSession {
   int _lastInferenceDurationMicroseconds = 0;
 
   @override
-  int get lastInferenceDurationMicroseconds => _lastInferenceDurationMicroseconds;
+  int get lastInferenceDurationMicroseconds =>
+      _lastInferenceDurationMicroseconds;
 
   _NativeLiteRtSession({
     required Interpreter interpreter,

@@ -10,14 +10,12 @@ class AppTheme {
       brightness: Brightness.dark,
       primaryColor: AppColors.primaryRed,
       scaffoldBackgroundColor: AppColors.darkRed,
-
       colorScheme: ColorScheme.fromSeed(
         seedColor: AppColors.primaryRed,
         brightness: Brightness.dark,
         primary: AppColors.primaryRed,
         secondary: AppColors.gold,
       ),
-
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.gold,
@@ -28,7 +26,6 @@ class AppTheme {
           ),
         ),
       ),
-
       textTheme: const TextTheme(
         bodyLarge: TextStyle(color: AppColors.white),
         bodyMedium: TextStyle(color: AppColors.white),
@@ -42,14 +39,12 @@ class AppTheme {
       brightness: Brightness.light,
       primaryColor: AppColors.primaryRed,
       scaffoldBackgroundColor: AppColors.white,
-
       colorScheme: ColorScheme.fromSeed(
         seedColor: AppColors.primaryRed,
         brightness: Brightness.light,
         primary: AppColors.primaryRed,
         secondary: AppColors.gold,
       ),
-
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.primaryRed,
@@ -60,7 +55,6 @@ class AppTheme {
           ),
         ),
       ),
-
       textTheme: const TextTheme(
         bodyLarge: TextStyle(color: AppColors.grey900),
         bodyMedium: TextStyle(color: AppColors.grey700),

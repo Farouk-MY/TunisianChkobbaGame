@@ -9,6 +9,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: ^0.20.3
 
   # State Management
   provider: ^6.1.5+1
@@ -35,8 +38,11 @@ dev_dependencies:
   flutter_lints: ^3.0.0
 
 flutter:
+  generate: true
   uses-material-design: true
   assets:
     - assets/audio/
     - assets/images/cards/
     - assets/models/
+    - assets/animations/reactions/king/
+    - assets/animations/reactions/queen/

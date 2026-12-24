@@ -3,9 +3,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../../../core/theme/theme_provider.dart';
-import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/supabase_service.dart';
+import '../../../../core/services/auth_service.dart';
 
 class LeaderboardPage extends StatefulWidget {
   const LeaderboardPage({super.key});
@@ -14,8 +15,10 @@ class LeaderboardPage extends StatefulWidget {
   State<LeaderboardPage> createState() => _LeaderboardPageState();
 }
 
-class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProviderStateMixin {
+class _LeaderboardPageState extends State<LeaderboardPage>
+    with SingleTickerProviderStateMixin {
   List<Map<String, dynamic>> _entries = [];
+  String _searchQuery = '';
   bool _loading = true;
   String? _error;
   late AnimationController _controller;
@@ -44,7 +47,8 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
     try {
       final data = await SupabaseService.client
           .from('profiles')
-          .select('id, display_name, avatar_url, elo_rating, games_played, games_won, total_chkobbas')
+          .select(
+              'id, display_name, avatar_url, friend_code, elo_rating, games_played, games_won, total_chkobbas')
           .order('elo_rating', ascending: false)
           .limit(50);
 
@@ -77,9 +81,38 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
               child: Column(
                 children: [
                   _buildHeader(themeProvider),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: TextField(
+                      onChanged: (v) =>
+                          setState(() => _searchQuery = v.trim().toLowerCase()),
+                      style: TextStyle(
+                          color: themeProvider.textColor, fontSize: 13),
+                      decoration: InputDecoration(
+                        hintText: context.l10n.friendsSearchHint,
+                        hintStyle: TextStyle(
+                            color: themeProvider.secondaryTextColor,
+                            fontSize: 12),
+                        prefixIcon: const Icon(Icons.search,
+                            color: AppColors.gold, size: 18),
+                        isDense: true,
+                        filled: true,
+                        fillColor: themeProvider.isRedTheme
+                            ? AppColors.whiteOpacity(0.08)
+                            : Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide:
+                              BorderSide(color: themeProvider.borderColor),
+                        ),
+                      ),
+                    ),
+                  ),
                   Expanded(
                     child: _loading
-                        ? const Center(child: CircularProgressIndicator(color: AppColors.gold))
+                        ? const Center(
+                            child: CircularProgressIndicator(
+                                color: AppColors.gold))
                         : _error != null
                             ? _buildError(themeProvider)
                             : _buildList(themeProvider, currentUserId),
@@ -104,7 +137,7 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
           ),
           Expanded(
             child: Text(
-              '🏆 Classement',
+              '🏆 ${context.l10n.leaderboardTitle}',
               style: TextStyle(
                 fontSize: 24,
                 fontWeight: FontWeight.bold,
@@ -115,7 +148,7 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
           IconButton(
             icon: Icon(Icons.refresh, color: themeProvider.accentColor),
             onPressed: _loadLeaderboard,
-            tooltip: 'Actualiser',
+            tooltip: context.l10n.commonRefresh,
           ),
         ],
       ),
@@ -130,14 +163,14 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
           const Icon(Icons.wifi_off, color: AppColors.grey400, size: 60),
           const SizedBox(height: 16),
           Text(
-            'Impossible de charger le classement.',
+            context.l10n.leaderboardLoadError,
             style: TextStyle(color: themeProvider.secondaryTextColor),
           ),
           const SizedBox(height: 16),
           ElevatedButton.icon(
             onPressed: _loadLeaderboard,
             icon: const Icon(Icons.refresh),
-            label: const Text('Réessayer'),
+            label: Text(context.l10n.commonRetry),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primaryRed,
               foregroundColor: AppColors.white,
@@ -149,15 +182,23 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
   }
 
   Widget _buildList(ThemeProvider themeProvider, String? currentUserId) {
+    final filtered = _searchQuery.isEmpty
+        ? _entries
+        : _entries.where((e) {
+            final name = (e['display_name'] as String? ?? '').toLowerCase();
+            final code = (e['friend_code'] as String? ?? '').toLowerCase();
+            return name.contains(_searchQuery) || code.contains(_searchQuery);
+          }).toList();
     return RefreshIndicator(
       onRefresh: _loadLeaderboard,
       color: AppColors.gold,
       child: ListView.builder(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        itemCount: _entries.length,
+        itemCount: filtered.length,
         itemBuilder: (context, index) {
-          final entry = _entries[index];
-          final rank = index + 1;
+          final entry = filtered[index];
+          final originalIndex = _entries.indexOf(entry);
+          final rank = (originalIndex >= 0 ? originalIndex : index) + 1;
           final isMe = entry['id'] == currentUserId;
           return _buildLeaderboardTile(themeProvider, entry, rank, isMe, index);
         },
@@ -177,7 +218,8 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
     final avatarUrl = entry['avatar_url'] as String?;
     final gamesPlayed = entry['games_played'] as int? ?? 0;
     final gamesWon = entry['games_won'] as int? ?? 0;
-    final winRate = gamesPlayed == 0 ? 0 : (gamesWon / gamesPlayed * 100).toInt();
+    final winRate =
+        gamesPlayed == 0 ? 0 : (gamesWon / gamesPlayed * 100).toInt();
 
     Color rankColor;
     IconData? rankIcon;
@@ -195,13 +237,15 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
       rankIcon = null;
     }
 
-    final initials = name.length >= 2 ? name.substring(0, 2).toUpperCase() : name.toUpperCase();
+    final initials = name.length >= 2
+        ? name.substring(0, 2).toUpperCase()
+        : name.toUpperCase();
 
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {
-        final delay = index * 0.04;
-        final t = ((_controller.value - delay) / (1 - delay)).clamp(0.0, 1.0);
+        final delay = index.clamp(0, 12) * 0.03;
+        final t = ((_controller.value - delay) / (1.0 - delay)).clamp(0.0, 1.0);
         return Transform.translate(
           offset: Offset(50 * (1 - t), 0),
           child: Opacity(opacity: t, child: child),
@@ -211,10 +255,16 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
         margin: const EdgeInsets.only(bottom: 8),
         decoration: BoxDecoration(
           gradient: isMe
-              ? LinearGradient(colors: [AppColors.gold.withOpacity(0.2), AppColors.gold.withOpacity(0.05)])
+              ? LinearGradient(colors: [
+                  AppColors.gold.withOpacity(0.2),
+                  AppColors.gold.withOpacity(0.05)
+                ])
               : LinearGradient(
                   colors: themeProvider.isRedTheme
-                      ? [AppColors.whiteOpacity(0.12), AppColors.whiteOpacity(0.05)]
+                      ? [
+                          AppColors.whiteOpacity(0.12),
+                          AppColors.whiteOpacity(0.05)
+                        ]
                       : [AppColors.white, AppColors.grey50],
                 ),
           borderRadius: BorderRadius.circular(16),
@@ -224,7 +274,8 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
           ),
         ),
         child: ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -245,7 +296,8 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
               CircleAvatar(
                 radius: 20,
                 backgroundColor: AppColors.gold,
-                backgroundImage: avatarUrl != null ? NetworkImage(avatarUrl) : null,
+                backgroundImage:
+                    avatarUrl != null ? NetworkImage(avatarUrl) : null,
                 child: avatarUrl == null
                     ? Text(
                         initials,
@@ -272,14 +324,15 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
               if (isMe) ...[
                 const SizedBox(width: 6),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
                     color: AppColors.gold,
                     borderRadius: BorderRadius.circular(6),
                   ),
-                  child: const Text(
-                    'Moi',
-                    style: TextStyle(
+                  child: Text(
+                    context.l10n.leaderboardMeTag,
+                    style: const TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.bold,
                       color: AppColors.darkRed,
@@ -290,7 +343,7 @@ class _LeaderboardPageState extends State<LeaderboardPage> with SingleTickerProv
             ],
           ),
           subtitle: Text(
-            'Win rate: $winRate% · $gamesPlayed parties',
+            '${context.l10n.statsWinRate}: $winRate% · $gamesPlayed ${context.l10n.statsMatchesPlayed}',
             style: TextStyle(
               color: themeProvider.secondaryTextColor,
               fontSize: 11,

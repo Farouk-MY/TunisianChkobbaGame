@@ -108,6 +108,12 @@ class GameConstants {
   static const String aiMedium = 'medium';
   static const String aiHard = 'hard';
   static const String aiExpert = 'expert';
+  static const List<String> aiDifficulties = [
+    aiEasy,
+    aiMedium,
+    aiHard,
+    aiExpert,
+  ];
 
   /// Default AI difficulty
   static const String defaultAiDifficulty = aiMedium;

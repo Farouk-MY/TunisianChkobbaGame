@@ -43,7 +43,9 @@ void main() {
   }
 
   group('Game initialization and target scores', () {
-    test('rejects invalid player counts and unsupported target scores such as 16', () {
+    test(
+        'rejects invalid player counts and unsupported target scores such as 16',
+        () {
       final p1 = Player.human(id: 'p1', name: 'P1');
       final p2 = Player.human(id: 'p2', name: 'P2');
       final p3 = Player.human(id: 'p3', name: 'P3');
@@ -67,8 +69,11 @@ void main() {
       }
     });
 
-    test('deals 3 cards per player, 4 to table, and isolates round starter policy', () {
-      final state = initGame.createLocalMultiplayer(playerNames: ['Amina', 'Youssef']);
+    test(
+        'deals 3 cards per player, 4 to table, and isolates round starter policy',
+        () {
+      final state =
+          initGame.createLocalMultiplayer(playerNames: ['Amina', 'Youssef']);
 
       expect(state.phase, GamePhase.playing);
       expect(state.players.length, 2);
@@ -91,7 +96,9 @@ void main() {
   });
 
   group('GameState.copyWith nullable clear semantics (CHK-005)', () {
-    test('copyWith clears lastCapturerPlayerId and winnerPlayerId when null or clear flag passed', () {
+    test(
+        'copyWith clears lastCapturerPlayerId and winnerPlayerId when null or clear flag passed',
+        () {
       final p1 = Player.human(id: 'p1', name: 'P1');
       final p2 = Player.human(id: 'p2', name: 'P2');
       final base = GameState.newGame(
@@ -129,7 +136,9 @@ void main() {
   });
 
   group('Final move Chkobba rule (CHK-006) & full round lifecycle', () {
-    test('isFinalMove stays false during final deal and becomes true only on actual last card of round', () {
+    test(
+        'isFinalMove stays false during final deal and becomes true only on actual last card of round',
+        () {
       final p1 = Player.human(id: 'p1', name: 'P1');
       final p2 = Player.human(id: 'p2', name: 'P2');
 
@@ -221,7 +230,9 @@ void main() {
       );
     });
 
-    test('final deal awards valid Chkobba before final card, forbids Chkobba on very last card', () {
+    test(
+        'final deal awards valid Chkobba before final card, forbids Chkobba on very last card',
+        () {
       final p1 = Player.human(id: 'p1', name: 'P1');
       final p2 = Player.human(id: 'p2', name: 'P2');
 
@@ -336,7 +347,9 @@ void main() {
       expect(afterFinal.phase, GamePhase.roundEnd);
     });
 
-    test('4-player final deal sets isFinalMove only when 1 card remains across all hands', () {
+    test(
+        '4-player final deal sets isFinalMove only when 1 card remains across all hands',
+        () {
       final p1 = Player.human(id: 'p1', name: 'P1');
       final p2 = Player.human(id: 'p2', name: 'P2');
       final p3 = Player.human(id: 'p3', name: 'P3');
@@ -385,7 +398,9 @@ void main() {
       expect(checkedFinalCard, isTrue);
     });
 
-    test('startNewRound clears lastCapturerPlayerId, winnerPlayerId, stale isCurrentTurn, and preserves scores', () {
+    test(
+        'startNewRound clears lastCapturerPlayerId, winnerPlayerId, stale isCurrentTurn, and preserves scores',
+        () {
       final p1 = Player.human(id: 'p1', name: 'P1').copyWith(
         score: 7,
         chkobbas: 2,
@@ -405,7 +420,8 @@ void main() {
         tableCards: const [],
         deck: const [],
         captureHistory: [
-          Capture.noCapture(playedCard: card(1, GameConstants.hearts), playerId: 'p2'),
+          Capture.noCapture(
+              playedCard: card(1, GameConstants.hearts), playerId: 'p2'),
         ],
         lastCapturerPlayerId: 'p2',
         winnerPlayerId: null,
@@ -441,7 +457,9 @@ void main() {
       expectConserved40Cards(newRound);
     });
 
-    test('rejected moves throw StateError and leave prior state unchanged; endRound cannot collect twice', () {
+    test(
+        'rejected moves throw StateError and leave prior state unchanged; endRound cannot collect twice',
+        () {
       final fourH = card(4, GameConstants.hearts);
       final fourC = card(4, GameConstants.clubs);
       final twoD = card(2, GameConstants.diamonds);

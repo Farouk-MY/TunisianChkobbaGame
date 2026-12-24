@@ -46,6 +46,29 @@ class ChkobbaFeatureEncoder {
     final pIdx = state.currentPlayerIndex;
     final me = state.currentPlayer;
 
+    if (state.isTeamMode) {
+      final myTeam = state.getTeamForPlayer(me.id);
+      final oppTeam = state.teams.firstWhere((t) => t.id != myTeam?.id);
+      if (myTeam != null) {
+        final mySynced = myTeam.syncFromPlayers(players);
+        final oppSynced = oppTeam.syncFromPlayers(players);
+        final nextOppIdx = (pIdx + 1) % players.length;
+        return encodeObservable(
+          myHand: me.hand,
+          tableCards: state.tableCards,
+          capturedByPlayer: [mySynced.capturedCards, oppSynced.capturedCards],
+          handSizes: [me.hand.length, players[nextOppIdx].hand.length],
+          deckSize: state.deckSize,
+          isFinalMove: state.isFinalMoveForCurrentPlay,
+          chkobbas: [mySynced.chkobbas, oppSynced.chkobbas],
+          scores: [mySynced.score, oppSynced.score],
+          targetScore: state.targetScore,
+          playerIndex: 0,
+          candidate: candidate,
+        );
+      }
+    }
+
     return encodeObservable(
       myHand: me.hand,
       tableCards: state.tableCards,
@@ -168,8 +191,9 @@ class ChkobbaFeatureEncoder {
     features[134] = myHas7D ? 1.0 : (oppHas7D ? -1.0 : 0.0);
     features[135] = math.min(chkobbas[playerIndex], 5) / 5.0;
     features[136] = math.min(oppMaxChkobbas, 5) / 5.0;
-    features[137] =
-        ((scores[playerIndex] - oppMaxScore) / 21.0).clamp(-1.0, 1.0).toDouble();
+    features[137] = ((scores[playerIndex] - oppMaxScore) / 21.0)
+        .clamp(-1.0, 1.0)
+        .toDouble();
     features[138] =
         ((targetScore - math.max(scores[playerIndex], oppMaxScore)) / 31.0)
             .clamp(0.0, 1.0)
@@ -237,7 +261,8 @@ class ChkobbaFeatureEncoder {
     final after6s = mySixes + gainedSixes;
     final bermilaAfter = after7s > oppMaxSevens ||
         (after7s == oppMaxSevens && after6s > oppMaxSixes);
-    final bermilaFlip = (isCapture && !bermilaBefore && bermilaAfter) ? 1.0 : 0.0;
+    final bermilaFlip =
+        (isCapture && !bermilaBefore && bermilaAfter) ? 1.0 : 0.0;
     final leadFlipScore = (cartaFlip + dinariFlip + bermilaFlip) / 3.0;
 
     // 140..159: Candidate action + immediate observable post-action consequences

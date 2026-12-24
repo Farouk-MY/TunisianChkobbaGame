@@ -193,7 +193,8 @@ void main() {
 
         final move = await ai.selectMoveAsync(state);
         expect(move.card, Card.fromRankAndSuit(7, GameConstants.diamonds));
-        expect(move.captureCards, [Card.fromRankAndSuit(7, GameConstants.hearts)]);
+        expect(
+            move.captureCards, [Card.fromRankAndSuit(7, GameConstants.hearts)]);
 
         await ai.dispose();
       },
@@ -229,7 +230,8 @@ void main() {
           playerName: 'Amina',
           aiDifficulty: GameConstants.aiMedium,
         );
-        expect(provider.isAiModelLoaded, isTrue, reason: provider.aiModelLoadError);
+        expect(provider.isAiModelLoaded, isTrue,
+            reason: provider.aiModelLoadError);
         expect(
           provider.aiActiveBackend,
           anyOf('litert_xnnpack', 'litert_cpu'),

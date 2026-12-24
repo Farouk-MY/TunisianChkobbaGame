@@ -19,6 +19,8 @@ import '../../domain/entities/card.dart' as game_card;
 class CardDealingAnimation extends StatefulWidget {
   final List<game_card.Card> playerCards;
   final List<game_card.Card> aiCards;
+  final List<game_card.Card> leftOpponentCards;
+  final List<game_card.Card> rightOpponentCards;
   final List<game_card.Card> tableCards;
   final VoidCallback onComplete;
   final bool isRedTheme;
@@ -29,6 +31,8 @@ class CardDealingAnimation extends StatefulWidget {
     super.key,
     required this.playerCards,
     required this.aiCards,
+    this.leftOpponentCards = const [],
+    this.rightOpponentCards = const [],
     required this.tableCards,
     required this.onComplete,
     required this.isRedTheme,
@@ -118,6 +122,24 @@ class _CardDealingAnimationState extends State<CardDealingAnimation>
         order: order++,
       ));
     }
+    for (var i = 0; i < widget.leftOpponentCards.length; i++) {
+      result.add(_DealingCard(
+        card: widget.leftOpponentCards[i],
+        destination: _Dest.leftOpponent,
+        index: i,
+        totalInGroup: widget.leftOpponentCards.length,
+        order: order++,
+      ));
+    }
+    for (var i = 0; i < widget.rightOpponentCards.length; i++) {
+      result.add(_DealingCard(
+        card: widget.rightOpponentCards[i],
+        destination: _Dest.rightOpponent,
+        index: i,
+        totalInGroup: widget.rightOpponentCards.length,
+        order: order++,
+      ));
+    }
 
     // Reserve 0.00..0.14 for quick shuffle riffle, distribute 0.14..0.72,
     // leaving 0.28 flight window per card so every card settles cleanly by 1.0.
@@ -186,8 +208,7 @@ class _CardDealingAnimationState extends State<CardDealingAnimation>
                   return Stack(
                     children: [
                       _buildDeck(deckOrigin, cardW, cardH),
-                      if (!widget.isRedeal)
-                        _buildStatusBadge(w, h, isCompact),
+                      if (!widget.isRedeal) _buildStatusBadge(w, h, isCompact),
                       for (var i = 0; i < _cards.length; i++)
                         _buildFlyingCard(
                           _cards[i],
@@ -229,7 +250,8 @@ class _CardDealingAnimationState extends State<CardDealingAnimation>
       child: Stack(
         clipBehavior: Clip.none,
         children: List.generate(remaining, (i) {
-          final dx = i * 1.4 + (i.isEven ? rifflePhase * 5.0 : -rifflePhase * 5.0);
+          final dx =
+              i * 1.4 + (i.isEven ? rifflePhase * 5.0 : -rifflePhase * 5.0);
           final dy = -i * 1.4;
           return Transform.translate(
             offset: Offset(dx, dy),
@@ -275,7 +297,8 @@ class _CardDealingAnimationState extends State<CardDealingAnimation>
                 fontSize: isCompact ? 12 : 13.5,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 1.0,
-                color: widget.isRedTheme ? AppColors.gold : AppColors.primaryRed,
+                color:
+                    widget.isRedTheme ? AppColors.gold : AppColors.primaryRed,
               ),
             ),
           ),
@@ -304,13 +327,15 @@ class _CardDealingAnimationState extends State<CardDealingAnimation>
     final pos = Offset.lerp(deckOrigin, dest, t)! + Offset(0, arcY);
 
     final angle = _rotationSeeds[idx] * (1.0 - t);
-    final targetScale = card.destination == _Dest.ai ? 0.54 : 1.0;
+    final isOpponentSeat = card.destination == _Dest.ai ||
+        card.destination == _Dest.leftOpponent ||
+        card.destination == _Dest.rightOpponent;
+    final targetScale = isOpponentSeat ? 0.54 : 1.0;
     final scale = 0.78 + t * (targetScale - 0.78);
 
-    final revealsFace = card.destination != _Dest.ai;
-    final flipAngle = revealsFace
-        ? (raw < 0.5 ? raw * math.pi : (1.0 - raw) * math.pi)
-        : 0.0;
+    final revealsFace = !isOpponentSeat;
+    final flipAngle =
+        revealsFace ? (raw < 0.5 ? raw * math.pi : (1.0 - raw) * math.pi) : 0.0;
     final flipScaleX = math.cos(flipAngle).abs().clamp(0.08, 1.0);
     final showFace = revealsFace && raw >= 0.5;
 
@@ -356,8 +381,12 @@ class _CardDealingAnimationState extends State<CardDealingAnimation>
         );
       case _Dest.ai:
         const step = 12.0;
-        final targetX = (w * 0.10) + c.index * step;
+        final targetX = (w * 0.28) + c.index * step;
         return Offset(targetX, (h * 0.04));
+      case _Dest.leftOpponent:
+        return Offset(w * 0.02, (h * 0.42) + (c.index - 1) * 8.0);
+      case _Dest.rightOpponent:
+        return Offset(w * 0.90, (h * 0.42) + (c.index - 1) * 8.0);
     }
   }
 
@@ -463,7 +492,7 @@ class _CardDealingAnimationState extends State<CardDealingAnimation>
   }
 }
 
-enum _Dest { table, player, ai }
+enum _Dest { table, player, ai, leftOpponent, rightOpponent }
 
 class _DealingCard {
   final game_card.Card card;

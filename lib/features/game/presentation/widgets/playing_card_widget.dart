@@ -28,7 +28,7 @@ class PlayingCardWidget extends StatelessWidget {
     final cardColor = _getCardColor();
     final isSpecialCard = card.isSevenOfDiamonds;
     final isFaceCard = card.rank >= 11 && card.rank <= 13;
-    
+
     return GestureDetector(
       onTap: isSelectable ? onTap : null,
       child: AnimatedContainer(
@@ -77,13 +77,13 @@ class PlayingCardWidget extends StatelessWidget {
                   Positioned.fill(
                     child: CustomPaint(painter: _DiamondPatternPainter()),
                   ),
-                
+
                 // Main content
                 if (isFaceCard)
                   _buildFaceCard(cardColor)
                 else
                   _buildNumberCard(cardColor, isSpecialCard),
-                
+
                 // Selection indicator
                 if (isSelected)
                   Positioned.fill(
@@ -94,7 +94,7 @@ class PlayingCardWidget extends StatelessWidget {
                       ),
                     ),
                   ),
-                
+
                 // Special star for 7 of diamonds
                 if (isSpecialCard)
                   Positioned(
@@ -106,7 +106,8 @@ class PlayingCardWidget extends StatelessWidget {
                         color: AppColors.gold,
                         borderRadius: BorderRadius.circular(4),
                       ),
-                      child: Icon(Icons.star, size: width * 0.1, color: Colors.white),
+                      child: Icon(Icons.star,
+                          size: width * 0.1, color: Colors.white),
                     ),
                   ),
               ],
@@ -125,14 +126,14 @@ class PlayingCardWidget extends StatelessWidget {
         children: [
           // Top corner
           _buildCorner(cardColor),
-          
+
           // Center symbols
           Expanded(
             child: Center(
               child: _buildCenterSymbols(cardColor),
             ),
           ),
-          
+
           // Bottom corner
           Align(
             alignment: Alignment.bottomRight,
@@ -156,14 +157,14 @@ class PlayingCardWidget extends StatelessWidget {
             alignment: Alignment.topLeft,
             child: _buildCorner(cardColor),
           ),
-          
+
           // Face card illustration
           Expanded(
             child: Center(
               child: _buildFaceCardIllustration(cardColor),
             ),
           ),
-          
+
           // Bottom corner
           Align(
             alignment: Alignment.bottomRight,
@@ -214,7 +215,8 @@ class PlayingCardWidget extends StatelessWidget {
               right: 0,
               bottom: 0,
               child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 1.5, horizontal: 2),
+                padding:
+                    const EdgeInsets.symmetric(vertical: 1.5, horizontal: 2),
                 decoration: BoxDecoration(
                   color: const Color(0xFFFFFBF0).withAlpha(225),
                   border: Border(
@@ -285,7 +287,7 @@ class PlayingCardWidget extends StatelessWidget {
   Widget _buildCenterSymbols(Color cardColor) {
     final symbol = card.getSuitSymbol();
     final rank = card.rank;
-    
+
     if (rank == 1) {
       // Large Ace
       return Text(
@@ -296,7 +298,7 @@ class PlayingCardWidget extends StatelessWidget {
         ),
       );
     }
-    
+
     // For 2-7, show pip pattern
     return Wrap(
       alignment: WrapAlignment.center,
@@ -346,11 +348,16 @@ class PlayingCardWidget extends StatelessWidget {
 
   String _getRankDisplay() {
     switch (card.rank) {
-      case 1: return 'A';
-      case 11: return 'J';
-      case 12: return 'Q';
-      case 13: return 'K';
-      default: return card.rank.toString();
+      case 1:
+        return 'A';
+      case 11:
+        return 'J';
+      case 12:
+        return 'Q';
+      case 13:
+        return 'K';
+      default:
+        return card.rank.toString();
     }
   }
 
@@ -369,10 +376,14 @@ class PlayingCardWidget extends StatelessWidget {
 
   String _getFaceCardName() {
     switch (card.rank) {
-      case 11: return 'Kawel';
-      case 12: return 'Moujira';
-      case 13: return 'Ray';
-      default: return '';
+      case 11:
+        return 'Kawel';
+      case 12:
+        return 'Moujira';
+      case 13:
+        return 'Ray';
+      default:
+        return '';
     }
   }
 }
@@ -386,7 +397,7 @@ class _DiamondPatternPainter extends CustomPainter {
       ..style = PaintingStyle.fill;
 
     final spacing = size.width / 5;
-    
+
     for (var x = 0.0; x < size.width; x += spacing) {
       for (var y = 0.0; y < size.height; y += spacing) {
         final path = Path()

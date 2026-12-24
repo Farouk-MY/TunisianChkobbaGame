@@ -4,9 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:chkobba_tn/core/constants/game_constants.dart';
+import 'package:chkobba_tn/core/localization/app_localization_config.dart';
 import 'package:chkobba_tn/core/services/audio_service.dart';
 import 'package:chkobba_tn/core/theme/theme_provider.dart';
-import 'package:chkobba_tn/features/game/domain/entities/card.dart' as game_card;
+import 'package:chkobba_tn/features/game/domain/entities/card.dart'
+    as game_card;
 import 'package:chkobba_tn/features/game/domain/entities/game_state.dart';
 import 'package:chkobba_tn/features/game/domain/entities/player.dart';
 import 'package:chkobba_tn/features/game/domain/usecases/calculate_score_usecase.dart';
@@ -16,6 +18,7 @@ import 'package:chkobba_tn/features/game/domain/usecases/validate_capture_usecas
 import 'package:chkobba_tn/features/game/presentation/pages/game_board_page.dart';
 import 'package:chkobba_tn/features/game/presentation/providers/game_provider.dart';
 import 'package:chkobba_tn/features/game/presentation/widgets/game_setup_dialog.dart';
+import 'package:chkobba_tn/features/game/presentation/widgets/hayya_snake_animation.dart';
 import 'package:chkobba_tn/features/game/presentation/widgets/playing_card_widget.dart';
 import 'package:chkobba_tn/features/game/presentation/widgets/round_score_board.dart';
 
@@ -143,16 +146,13 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(844, 390));
         addTearDown(() => tester.binding.setSurfaceSize(null));
 
-        final sevenS =
-            game_card.Card.fromRankAndSuit(7, GameConstants.spades);
-        final twoH =
-            game_card.Card.fromRankAndSuit(2, GameConstants.hearts);
+        final sevenS = game_card.Card.fromRankAndSuit(7, GameConstants.spades);
+        final twoH = game_card.Card.fromRankAndSuit(2, GameConstants.hearts);
         final threeD =
             game_card.Card.fromRankAndSuit(3, GameConstants.diamonds);
-        final fourC =
-            game_card.Card.fromRankAndSuit(4, GameConstants.clubs);
-        final nineH =
-            game_card.Card.fromRankAndSuit(12, GameConstants.hearts); // value 8? Use Queen rank 12 = value 8
+        final fourC = game_card.Card.fromRankAndSuit(4, GameConstants.clubs);
+        final nineH = game_card.Card.fromRankAndSuit(
+            12, GameConstants.hearts); // value 8? Use Queen rank 12 = value 8
 
         final fixedState = _buildControlledState(
           humanHand: [sevenS, twoH],
@@ -179,6 +179,10 @@ void main() {
               ChangeNotifierProvider<GameProvider>.value(value: gp),
             ],
             child: MaterialApp(
+              locale: const Locale('fr'),
+              supportedLocales: AppLocalizationConfig.supportedLocales,
+              localizationsDelegates:
+                  AppLocalizationConfig.localizationsDelegates,
               home: GameBoardPage(
                 autoStart: false,
                 audioService: audio,
@@ -238,14 +242,11 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(844, 390));
         addTearDown(() => tester.binding.setSurfaceSize(null));
 
-        final sevenH =
-            game_card.Card.fromRankAndSuit(7, GameConstants.hearts);
-        final sevenC =
-            game_card.Card.fromRankAndSuit(7, GameConstants.clubs);
+        final sevenH = game_card.Card.fromRankAndSuit(7, GameConstants.hearts);
+        final sevenC = game_card.Card.fromRankAndSuit(7, GameConstants.clubs);
         final threeD =
             game_card.Card.fromRankAndSuit(3, GameConstants.diamonds);
-        final fourC =
-            game_card.Card.fromRankAndSuit(4, GameConstants.clubs);
+        final fourC = game_card.Card.fromRankAndSuit(4, GameConstants.clubs);
 
         final fixedState = _buildControlledState(
           humanHand: [sevenH],
@@ -271,6 +272,10 @@ void main() {
               ChangeNotifierProvider<GameProvider>.value(value: gp),
             ],
             child: MaterialApp(
+              locale: const Locale('fr'),
+              supportedLocales: AppLocalizationConfig.supportedLocales,
+              localizationsDelegates:
+                  AppLocalizationConfig.localizationsDelegates,
               home: GameBoardPage(
                 autoStart: false,
                 audioService: audio,
@@ -282,14 +287,17 @@ void main() {
 
         final handFinder = find.byKey(ValueKey('hand_card_${sevenH.id}'));
         final threePos = tester.getCenter(
-          find.byWidgetPredicate((w) => w is PlayingCardWidget && w.card == threeD),
+          find.byWidgetPredicate(
+              (w) => w is PlayingCardWidget && w.card == threeD),
         );
         final fourPos = tester.getCenter(
-          find.byWidgetPredicate((w) => w is PlayingCardWidget && w.card == fourC),
+          find.byWidgetPredicate(
+              (w) => w is PlayingCardWidget && w.card == fourC),
         );
 
         // Attempt illegal [3, 4] capture while [7] exists on table
-        final gesture1 = await tester.startGesture(tester.getCenter(handFinder));
+        final gesture1 =
+            await tester.startGesture(tester.getCenter(handFinder));
         await gesture1.moveBy(const Offset(0, -30));
         await tester.pump();
         await gesture1.moveTo(threePos);
@@ -304,7 +312,8 @@ void main() {
         expect(gp.gameState!.tableCards, [sevenC, threeD, fourC]);
 
         // Cancel cleanly by dropping outside felt bounds (top-left corner)
-        final gesture2 = await tester.startGesture(tester.getCenter(handFinder));
+        final gesture2 =
+            await tester.startGesture(tester.getCenter(handFinder));
         await gesture2.moveBy(const Offset(0, -30));
         await tester.pump();
         await gesture2.moveTo(threePos);
@@ -355,6 +364,10 @@ void main() {
               ChangeNotifierProvider<GameProvider>.value(value: gp),
             ],
             child: MaterialApp(
+              locale: const Locale('fr'),
+              supportedLocales: AppLocalizationConfig.supportedLocales,
+              localizationsDelegates:
+                  AppLocalizationConfig.localizationsDelegates,
               home: GameBoardPage(
                 config: const GameConfig(
                   playerCount: 2,
@@ -375,8 +388,11 @@ void main() {
         expect(gp.isDealing, isTrue);
         expect(gp.isTimerRunning, isFalse);
 
-        // Advance past dealing duration (1950ms + 180ms buffer)
-        await tester.pump(const Duration(milliseconds: 2300));
+        // Allow newly mounted CardDealingAnimation ticker to start at t=0,
+        // complete its 1950ms flight, then fire its 180ms completion buffer.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 2050));
+        await tester.pump(const Duration(milliseconds: 250));
         await tester.pump();
 
         expect(gp.isDealing, isFalse);
@@ -465,6 +481,10 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(640, 360));
         await tester.pumpWidget(
           MaterialApp(
+            locale: const Locale('fr'),
+            supportedLocales: AppLocalizationConfig.supportedLocales,
+            localizationsDelegates:
+                AppLocalizationConfig.localizationsDelegates,
             home: Scaffold(
               body: RoundScoreBoard(
                 humanPlayer: fixedState.players[0].copyWith(
@@ -490,7 +510,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
 
         expect(find.text('FAROUK'), findsOneWidget);
-        expect(find.text('7 de Dinari'), findsOneWidget);
+        expect(find.text('El Haya (7♦)'), findsOneWidget);
         expect(find.textContaining('Bermila'), findsOneWidget);
         expect(find.text('Settebello'), findsNothing);
         expect(find.text('VOUS'), findsNothing);
@@ -520,12 +540,10 @@ void main() {
         await audio.enterGame();
         audio.setVoiceGender('female');
 
-        final sevenH =
-            game_card.Card.fromRankAndSuit(7, GameConstants.hearts);
+        final sevenH = game_card.Card.fromRankAndSuit(7, GameConstants.hearts);
         final sevenD =
             game_card.Card.fromRankAndSuit(7, GameConstants.diamonds);
-        final fiveC =
-            game_card.Card.fromRankAndSuit(5, GameConstants.clubs);
+        final fiveC = game_card.Card.fromRankAndSuit(5, GameConstants.clubs);
 
         final fixedState = _buildControlledState(
           humanHand: [sevenH, fiveC],
@@ -548,6 +566,10 @@ void main() {
               ChangeNotifierProvider<GameProvider>.value(value: gp),
             ],
             child: MaterialApp(
+              locale: const Locale('fr'),
+              supportedLocales: AppLocalizationConfig.supportedLocales,
+              localizationsDelegates:
+                  AppLocalizationConfig.localizationsDelegates,
               home: GameBoardPage(
                 autoStart: false,
                 audioService: audio,
@@ -560,16 +582,20 @@ void main() {
         // Tap 7♦ on table then tap 7♥ in hand to capture El Haya (not clearing table)
         gp.toggleCardSelection(sevenD);
         await gp.playCard(sevenH, triggerAiTurn: false);
+        await tester.pump();
+        await audio.flushVoiceQueueForTesting();
         await audio.flushSfxQueueForTesting();
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 520));
 
         expect(gp.lastTurnOutcome?.isElHaya, isTrue);
         expect(gp.lastTurnOutcome?.isChkobba, isFalse);
         expect(
           sfxPlayers.expand((p) => p.playedAssets),
-          contains('audio/haya_woman.mp3'),
+          contains('audio/Haya_women.mp3'),
         );
-        expect(find.text('EL HAYA ! 7♦'), findsOneWidget);
+        expect(find.byType(HayyaSnakeAnimation), findsOneWidget);
+        expect(find.text('الحيّة!'), findsAtLeastNWidgets(1));
 
         await tester.pumpWidget(const SizedBox.shrink());
         gp.dispose();

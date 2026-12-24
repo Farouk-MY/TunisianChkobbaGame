@@ -3,16 +3,17 @@
 import 'package:equatable/equatable.dart';
 import 'card.dart';
 import 'player.dart';
+import 'team.dart';
 import 'capture.dart';
 import '../../../../core/constants/game_constants.dart';
 
 /// Game phase enumeration
 enum GamePhase {
-  setup,       // Game is being set up
-  dealing,     // Cards are being dealt
-  playing,     // Active gameplay
-  roundEnd,    // Round has ended, calculating scores
-  gameEnd,     // Game has ended, showing final results
+  setup, // Game is being set up
+  dealing, // Cards are being dealt
+  playing, // Active gameplay
+  roundEnd, // Round has ended, calculating scores
+  gameEnd, // Game has ended, showing final results
 }
 
 /// Policy controlling when Chkobba sweeps are disallowed at the end of a round.
@@ -100,8 +101,14 @@ class GameState extends Equatable {
   /// Whether this is the final move of the round
   final bool isFinalMove;
 
+  /// List of teams in 2v2 mode (empty for 1v1 games)
+  final List<Team> teams;
+
   /// ID of the winning player (if game has ended)
   final String? winnerPlayerId;
+
+  /// ID of the winning team (if 2v2 game has ended)
+  final String? winnerTeamId;
 
   /// Timestamp when the game started
   final DateTime startTime;
@@ -121,7 +128,9 @@ class GameState extends Equatable {
     this.targetScore = GameConstants.defaultTargetScore,
     this.roundNumber = 1,
     this.isFinalMove = false,
+    this.teams = const [],
     this.winnerPlayerId,
+    this.winnerTeamId,
     required this.startTime,
     required this.lastActionTime,
   });
@@ -197,6 +206,26 @@ class GameState extends Equatable {
     return players[index];
   }
 
+  /// Whether this is a 2v2 team match
+  bool get isTeamMode => teams.length == 2 && players.length == 4;
+
+  /// Get the team containing [playerId] in 2v2 mode
+  Team? getTeamForPlayer(String playerId) {
+    for (final t in teams) {
+      if (t.hasPlayer(playerId)) return t;
+    }
+    return null;
+  }
+
+  /// Get winning team (if 2v2 game has ended)
+  Team? get winningTeam {
+    if (winnerTeamId == null) return null;
+    for (final t in teams) {
+      if (t.id == winnerTeamId) return t;
+    }
+    return null;
+  }
+
   /// Get sorted players by score (descending)
   List<Player> getPlayersByScore() {
     final sorted = List<Player>.from(players);
@@ -214,14 +243,19 @@ class GameState extends Equatable {
     required String gameId,
     required List<Player> players,
     int targetScore = GameConstants.defaultTargetScore,
+    List<Team> teams = const [],
   }) {
     // Validate inputs
     if (players.length < GameConstants.minPlayers ||
         players.length > GameConstants.maxPlayers) {
       throw ArgumentError(
         'Invalid player count: ${players.length}. '
-            'Must be between ${GameConstants.minPlayers} and ${GameConstants.maxPlayers}',
+        'Must be between ${GameConstants.minPlayers} and ${GameConstants.maxPlayers}',
       );
+    }
+
+    if (teams.isNotEmpty && (teams.length != 2 || players.length != 4)) {
+      throw ArgumentError('2v2 team mode requires 2 teams and 4 players');
     }
 
     if (!GameConstants.isValidTargetScore(targetScore)) {
@@ -243,6 +277,10 @@ class GameState extends Equatable {
         players[i].setCurrentTurn(i == starterIndex),
     ];
 
+    final syncedTeams = [
+      for (final t in teams) t.syncFromPlayers(updatedPlayers),
+    ];
+
     return GameState(
       gameId: gameId,
       phase: GamePhase.setup,
@@ -253,6 +291,7 @@ class GameState extends Equatable {
       captureHistory: const [],
       targetScore: targetScore,
       roundNumber: 1,
+      teams: syncedTeams,
       startTime: now,
       lastActionTime: now,
     );
@@ -266,8 +305,9 @@ class GameState extends Equatable {
       throw StateError('Cannot deal initial cards in phase: $phase');
     }
 
-    if (deck.length < (playerCount * GameConstants.cardsPerDeal +
-        GameConstants.initialTableCards)) {
+    if (deck.length <
+        (playerCount * GameConstants.cardsPerDeal +
+            GameConstants.initialTableCards)) {
       throw StateError('Not enough cards in deck to deal');
     }
 
@@ -276,18 +316,24 @@ class GameState extends Equatable {
 
     // Deal cards to each player
     for (final player in players) {
-      final playerCards = remainingDeck.take(GameConstants.cardsPerDeal).toList();
+      final playerCards =
+          remainingDeck.take(GameConstants.cardsPerDeal).toList();
       remainingDeck = remainingDeck.skip(GameConstants.cardsPerDeal).toList();
       updatedPlayers.add(player.addCardsToHand(playerCards));
     }
 
     // Deal cards to table
-    final newTableCards = remainingDeck.take(GameConstants.initialTableCards).toList();
-    remainingDeck = remainingDeck.skip(GameConstants.initialTableCards).toList();
+    final newTableCards =
+        remainingDeck.take(GameConstants.initialTableCards).toList();
+    remainingDeck =
+        remainingDeck.skip(GameConstants.initialTableCards).toList();
 
     return copyWith(
       phase: GamePhase.playing,
       players: updatedPlayers,
+      teams: isTeamMode
+          ? [for (final t in teams) t.syncFromPlayers(updatedPlayers)]
+          : teams,
       tableCards: newTableCards,
       deck: remainingDeck,
       isFinalMove: computeIsFinalMove(
@@ -314,7 +360,8 @@ class GameState extends Equatable {
 
     // Deal cards to each player
     for (final player in players) {
-      final playerCards = remainingDeck.take(GameConstants.cardsPerDeal).toList();
+      final playerCards =
+          remainingDeck.take(GameConstants.cardsPerDeal).toList();
       remainingDeck = remainingDeck.skip(GameConstants.cardsPerDeal).toList();
       updatedPlayers.add(player.addCardsToHand(playerCards));
     }
@@ -322,6 +369,9 @@ class GameState extends Equatable {
     return copyWith(
       phase: GamePhase.playing,
       players: updatedPlayers,
+      teams: isTeamMode
+          ? [for (final t in teams) t.syncFromPlayers(updatedPlayers)]
+          : teams,
       deck: remainingDeck,
       isFinalMove: computeIsFinalMove(
         phase: GamePhase.playing,
@@ -403,12 +453,14 @@ class GameState extends Equatable {
     final updatedHistory = [...captureHistory, capture];
 
     // Update last capturer if capture was successful
-    final newLastCapturer = capture.isCaptureSuccessful
-        ? currentPlayer.id
-        : lastCapturerPlayerId;
+    final newLastCapturer =
+        capture.isCaptureSuccessful ? currentPlayer.id : lastCapturerPlayerId;
 
     return copyWith(
       players: updatedPlayers,
+      teams: isTeamMode
+          ? [for (final t in teams) t.syncFromPlayers(updatedPlayers)]
+          : teams,
       tableCards: updatedTableCards,
       captureHistory: updatedHistory,
       lastCapturerPlayerId: newLastCapturer,
@@ -434,6 +486,9 @@ class GameState extends Equatable {
 
     return copyWith(
       players: updatedPlayers,
+      teams: isTeamMode
+          ? [for (final t in teams) t.syncFromPlayers(updatedPlayers)]
+          : teams,
       currentPlayerIndex: nextIndex,
       isFinalMove: computeIsFinalMove(
         phase: phase,
@@ -454,18 +509,21 @@ class GameState extends Equatable {
     var updatedPlayers = List<Player>.from(players);
 
     if (lastCapturerPlayerId != null && tableCards.isNotEmpty) {
-      final capturerIndex = updatedPlayers
-          .indexWhere((p) => p.id == lastCapturerPlayerId);
+      final capturerIndex =
+          updatedPlayers.indexWhere((p) => p.id == lastCapturerPlayerId);
 
       if (capturerIndex != -1) {
-        updatedPlayers[capturerIndex] = updatedPlayers[capturerIndex]
-            .addCapturedCards(tableCards);
+        updatedPlayers[capturerIndex] =
+            updatedPlayers[capturerIndex].addCapturedCards(tableCards);
       }
     }
 
     return copyWith(
       phase: GamePhase.roundEnd,
       players: updatedPlayers,
+      teams: isTeamMode
+          ? [for (final t in teams) t.syncFromPlayers(updatedPlayers)]
+          : teams,
       tableCards: const [], // Clear table
       isFinalMove: false,
       lastActionTime: DateTime.now(),
@@ -484,9 +542,7 @@ class GameState extends Equatable {
     );
 
     // Reset players for new round (clears hands, captured cards, chkobbas, isCurrentTurn)
-    final resetPlayers = players
-        .map((p) => p.resetForNewRound())
-        .toList();
+    final resetPlayers = players.map((p) => p.resetForNewRound()).toList();
 
     // Set starting player via centralized round starter policy
     final updatedPlayers = [
@@ -494,9 +550,17 @@ class GameState extends Equatable {
         resetPlayers[i].setCurrentTurn(i == starterIndex),
     ];
 
+    final resetTeams = isTeamMode
+        ? [
+            for (final t in teams)
+              t.resetForNewRound().syncFromPlayers(updatedPlayers)
+          ]
+        : teams;
+
     return copyWith(
       phase: GamePhase.dealing,
       players: updatedPlayers,
+      teams: resetTeams,
       currentPlayerIndex: starterIndex,
       tableCards: const [],
       deck: newDeck,
@@ -505,15 +569,17 @@ class GameState extends Equatable {
       roundNumber: nextRoundNumber,
       isFinalMove: false,
       winnerPlayerId: null,
+      winnerTeamId: null,
       lastActionTime: DateTime.now(),
     );
   }
 
   /// End the game with a winner
-  GameState endGame(String winnerPlayerId) {
+  GameState endGame(String winnerPlayerId, {String? winnerTeamId}) {
     return copyWith(
       phase: GamePhase.gameEnd,
       winnerPlayerId: winnerPlayerId,
+      winnerTeamId: winnerTeamId,
       isFinalMove: false,
       lastActionTime: DateTime.now(),
     );
@@ -523,9 +589,9 @@ class GameState extends Equatable {
 
   /// Create a copy with optional changes.
   ///
-  /// Nullable fields [lastCapturerPlayerId] and [winnerPlayerId] can be
-  /// explicitly cleared by passing `null` or setting [clearLastCapturer] /
-  /// [clearWinner].
+  /// Nullable fields [lastCapturerPlayerId], [winnerPlayerId], and
+  /// [winnerTeamId] can be explicitly cleared by passing `null` or setting
+  /// [clearLastCapturer] / [clearWinner].
   GameState copyWith({
     String? gameId,
     GamePhase? phase,
@@ -538,7 +604,9 @@ class GameState extends Equatable {
     int? targetScore,
     int? roundNumber,
     bool? isFinalMove,
+    List<Team>? teams,
     Object? winnerPlayerId = _unset,
+    Object? winnerTeamId = _unset,
     DateTime? startTime,
     DateTime? lastActionTime,
     bool clearLastCapturer = false,
@@ -554,6 +622,11 @@ class GameState extends Equatable {
         : (identical(winnerPlayerId, _unset)
             ? this.winnerPlayerId
             : winnerPlayerId as String?);
+    final String? nextWinnerTeam = clearWinner
+        ? null
+        : (identical(winnerTeamId, _unset)
+            ? this.winnerTeamId
+            : winnerTeamId as String?);
 
     return GameState(
       gameId: gameId ?? this.gameId,
@@ -567,7 +640,9 @@ class GameState extends Equatable {
       targetScore: targetScore ?? this.targetScore,
       roundNumber: roundNumber ?? this.roundNumber,
       isFinalMove: isFinalMove ?? this.isFinalMove,
+      teams: teams ?? this.teams,
       winnerPlayerId: nextWinner,
+      winnerTeamId: nextWinnerTeam,
       startTime: startTime ?? this.startTime,
       lastActionTime: lastActionTime ?? this.lastActionTime,
     );
@@ -575,39 +650,76 @@ class GameState extends Equatable {
 
   // ==================== SERIALIZATION ====================
 
-  /// Convert to map for Realtime broadcast.
-  /// [forPlayer] — if provided, only include that player's hand (hide opponent's).
+  /// Convert to map for Realtime broadcast or persistence.
+  /// [forPlayer] — if provided, masks opponent hands and unrevealed deck cards.
   Map<String, dynamic> toMap({String? forPlayer}) {
+    final maskedDeck = forPlayer != null
+        ? List.generate(
+            deck.length,
+            (_) => const {'rank': 0, 'suit': 'hidden', 'id': 'hidden'},
+          )
+        : deck.map((c) => c.toMap()).toList();
+
+    final serializedPlayers = players.map((p) {
+      final map = p.toMap();
+      if (forPlayer != null && p.id != forPlayer) {
+        map['hand'] = List.generate(
+          p.hand.length,
+          (_) => const {'rank': 0, 'suit': 'hidden', 'id': 'hidden'},
+        );
+      }
+      return map;
+    }).toList();
+
+    final serializedTeams = teams.map((t) {
+      final tMap = t.toMap();
+      if (forPlayer != null) {
+        tMap['players'] = t.players.map((p) {
+          final pMap = p.toMap();
+          if (p.id != forPlayer) {
+            pMap['hand'] = List.generate(
+              p.hand.length,
+              (_) => const {'rank': 0, 'suit': 'hidden', 'id': 'hidden'},
+            );
+          }
+          return pMap;
+        }).toList();
+      }
+      return tMap;
+    }).toList();
+
     return {
       'gameId': gameId,
       'phase': phase.toString().split('.').last,
-      'players': players.map((p) {
-        final map = p.toMap();
-        // Hide opponent's hand in online mode
-        if (forPlayer != null && p.id != forPlayer) {
-          map['hand'] = List.generate(
-            p.hand.length,
-            (_) => {'rank': 0, 'suit': 'hidden', 'id': 'hidden'},
-          );
-        }
-        return map;
-      }).toList(),
+      'players': serializedPlayers,
+      'teams': serializedTeams,
       'currentPlayerIndex': currentPlayerIndex,
       'tableCards': tableCards.map((c) => c.toMap()).toList(),
-      'deck': deck.map((c) => c.toMap()).toList(),
+      'deckCount': deck.length,
+      'deck': maskedDeck,
       'captureHistory': captureHistory.map((c) => c.toMap()).toList(),
       'lastCapturerPlayerId': lastCapturerPlayerId,
       'targetScore': targetScore,
       'roundNumber': roundNumber,
       'isFinalMove': isFinalMove,
       'winnerPlayerId': winnerPlayerId,
+      'winnerTeamId': winnerTeamId,
       'startTime': startTime.toIso8601String(),
       'lastActionTime': lastActionTime.toIso8601String(),
     };
   }
 
-  /// Create from a map (received via Realtime broadcast).
+  /// Create from a map (received via Realtime broadcast or server projection).
   factory GameState.fromMap(Map<String, dynamic> map) {
+    final rawDeck = map['deck'] as List<dynamic>?;
+    final deckCount = map['deckCount'] as int?;
+    final parsedDeck = rawDeck != null
+        ? rawDeck.map((c) => Card.fromMap(c as Map<String, dynamic>)).toList()
+        : List<Card>.generate(
+            deckCount ?? 0,
+            (_) => const Card(rank: 0, suit: 'hidden', id: 'hidden'),
+          );
+
     return GameState(
       gameId: map['gameId'] as String,
       phase: GamePhase.values.firstWhere(
@@ -616,13 +728,14 @@ class GameState extends Equatable {
       players: (map['players'] as List<dynamic>)
           .map((p) => Player.fromMap(p as Map<String, dynamic>))
           .toList(),
+      teams: (map['teams'] as List<dynamic>? ?? const [])
+          .map((t) => Team.fromMap(t as Map<String, dynamic>))
+          .toList(),
       currentPlayerIndex: map['currentPlayerIndex'] as int,
       tableCards: (map['tableCards'] as List<dynamic>)
           .map((c) => Card.fromMap(c as Map<String, dynamic>))
           .toList(),
-      deck: (map['deck'] as List<dynamic>)
-          .map((c) => Card.fromMap(c as Map<String, dynamic>))
-          .toList(),
+      deck: parsedDeck,
       captureHistory: (map['captureHistory'] as List<dynamic>)
           .map((c) => Capture.fromMap(c as Map<String, dynamic>))
           .toList(),
@@ -631,6 +744,7 @@ class GameState extends Equatable {
       roundNumber: map['roundNumber'] as int? ?? 1,
       isFinalMove: map['isFinalMove'] as bool? ?? false,
       winnerPlayerId: map['winnerPlayerId'] as String?,
+      winnerTeamId: map['winnerTeamId'] as String?,
       startTime: DateTime.parse(map['startTime'] as String),
       lastActionTime: DateTime.parse(map['lastActionTime'] as String),
     );
@@ -640,24 +754,25 @@ class GameState extends Equatable {
 
   @override
   List<Object?> get props => [
-    gameId,
-    phase,
-    players,
-    currentPlayerIndex,
-    tableCards,
-    deck,
-    captureHistory,
-    lastCapturerPlayerId,
-    targetScore,
-    roundNumber,
-    isFinalMove,
-    winnerPlayerId,
-    startTime,
-    lastActionTime,
-  ];
+        gameId,
+        phase,
+        players,
+        teams,
+        currentPlayerIndex,
+        tableCards,
+        deck,
+        captureHistory,
+        lastCapturerPlayerId,
+        targetScore,
+        roundNumber,
+        isFinalMove,
+        winnerPlayerId,
+        winnerTeamId,
+        startTime,
+        lastActionTime,
+      ];
 
   @override
-  String toString() =>
-      'GameState(Phase: $phase, Round: $roundNumber, '
-          'Current: ${currentPlayer.name}, Table: ${tableCards.length})';
+  String toString() => 'GameState(Phase: $phase, Round: $roundNumber, '
+      'Current: ${currentPlayer.name}, Table: ${tableCards.length})';
 }

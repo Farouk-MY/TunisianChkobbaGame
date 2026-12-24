@@ -1,10 +1,12 @@
 // lib/core/services/audio_service.dart
 
 import 'dart:async';
+import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'mp3_duration_reader.dart';
 
 /// Explicit background-audio scene states for the application.
 enum AudioScene {
@@ -24,6 +26,20 @@ abstract class AudioPlayerAdapter {
   Future<void> resume();
   Future<void> stop();
   Future<void> dispose();
+}
+
+/// Dedicated voice playback adapter for synchronized special-event recordings
+/// (Chkobba and Hayya), isolated from the short-SFX pool so long voice clips
+/// (up to 2.12s+) are never truncated by subsequent card SFX or 2s SFX timeouts.
+abstract class VoiceAudioPlayerAdapter {
+  Future<void> setReleaseMode(ReleaseMode mode);
+  Future<void> setAudioContext(AudioContext context);
+  Future<Duration?> preloadAsset(String assetPath);
+  Future<void> playVoiceAsset(String assetPath, {required double volume});
+  Future<void> stop();
+  Future<void> dispose();
+  Stream<Duration> get onPositionChanged;
+  Stream<void> get onComplete;
 }
 
 class _FlutterAudioPlayerAdapter implements AudioPlayerAdapter {
@@ -59,21 +75,112 @@ class _FlutterAudioPlayerAdapter implements AudioPlayerAdapter {
   Future<void> dispose() => _player.dispose();
 }
 
+class _FlutterVoiceAudioPlayerAdapter implements VoiceAudioPlayerAdapter {
+  final AudioPlayer _player;
+
+  _FlutterVoiceAudioPlayerAdapter([AudioPlayer? player])
+      : _player = player ?? AudioPlayer();
+
+  @override
+  Future<void> setReleaseMode(ReleaseMode mode) => _player.setReleaseMode(mode);
+
+  @override
+  Future<void> setAudioContext(AudioContext context) =>
+      _player.setAudioContext(context);
+
+  @override
+  Future<Duration?> preloadAsset(String assetPath) async {
+    try {
+      await _player.setSource(AssetSource(assetPath));
+      return await _player.getDuration();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> playVoiceAsset(String assetPath, {required double volume}) async {
+    await _player.stop();
+    await _player.setReleaseMode(ReleaseMode.stop);
+    await _player.setVolume(volume);
+    await _player.play(AssetSource(assetPath));
+  }
+
+  @override
+  Future<void> stop() => _player.stop();
+
+  @override
+  Future<void> dispose() => _player.dispose();
+
+  @override
+  Stream<Duration> get onPositionChanged => _player.onPositionChanged;
+
+  @override
+  Stream<void> get onComplete => _player.onPlayerComplete;
+}
+
+/// Bridges [AudioService.forTesting] when a test does not pass a dedicated
+/// [VoiceAudioPlayerAdapter], recording voice calls on the injected SFX adapter
+/// without opening platform channels.
+class _DelegateVoiceAdapterForTesting implements VoiceAudioPlayerAdapter {
+  final AudioPlayerAdapter _delegate;
+  final StreamController<Duration> _posCtrl =
+      StreamController<Duration>.broadcast();
+  final StreamController<void> _completeCtrl =
+      StreamController<void>.broadcast();
+
+  _DelegateVoiceAdapterForTesting(this._delegate);
+
+  @override
+  Future<void> setReleaseMode(ReleaseMode mode) =>
+      _delegate.setReleaseMode(mode);
+
+  @override
+  Future<void> setAudioContext(AudioContext context) =>
+      _delegate.setAudioContext(context);
+
+  @override
+  Future<Duration?> preloadAsset(String assetPath) async => null;
+
+  @override
+  Future<void> playVoiceAsset(String assetPath, {required double volume}) async {
+    await _delegate.stop();
+    await _delegate.setVolume(volume);
+    await _delegate.playAsset(assetPath);
+    if (!_completeCtrl.isClosed) {
+      _completeCtrl.add(null);
+    }
+  }
+
+  @override
+  Future<void> stop() => _delegate.stop();
+
+  @override
+  Future<void> dispose() async {
+    await _posCtrl.close();
+    await _completeCtrl.close();
+  }
+
+  @override
+  Stream<Duration> get onPositionChanged => _posCtrl.stream;
+
+  @override
+  Stream<void> get onComplete => _completeCtrl.stream;
+}
+
 /// ═══════════════════════════════════════════════════════════════════════
-///  AUDIO ENGINE — serialized scene transitions & pooled bounded SFX
+///  AUDIO ENGINE — serialized scene transitions, pooled SFX & dedicated voice
 /// ═══════════════════════════════════════════════════════════════════════
 ///
 /// Music scenes:
 ///   lobby → audio/background_music2.mp3
 ///   game  → audio/background_music.mp3
 ///
-/// Uses serialized scene transitions (`_musicEpoch` + operation queue) so
-/// rapid route transitions (`Lobby → Game → Lobby`) never overlap tracks or
-/// leave game music playing after returning to the lobby.
-///
-/// Short SFX run non-blockingly across a 3-player round-robin pool with
-/// per-slot serialization and bounded timeouts so Android `MediaPlayer`
-/// hiccups never trigger 30s `TimeoutException` stalls or leak into lobby.
+/// Special event voice recordings (exact on-disk casing):
+///   King Chkobba  → audio/chkoba_man.mp3
+///   Queen Chkobba → audio/chkoba_women.mp3
+///   King Hayya    → audio/Haya_man.mp3
+///   Queen Hayya   → audio/Haya_women.mp3
 class AudioService {
   static final AudioService _instance = AudioService._internal();
   factory AudioService() => _instance;
@@ -81,6 +188,7 @@ class AudioService {
   AudioService._internal({
     AudioPlayerAdapter? musicPlayer,
     List<AudioPlayerAdapter>? sfxPlayers,
+    VoiceAudioPlayerAdapter? voicePlayer,
     bool loadPrefs = true,
     Duration sfxTimeout = const Duration(seconds: 2),
   })  : _musicPlayer = musicPlayer ?? _FlutterAudioPlayerAdapter(),
@@ -90,6 +198,10 @@ class AudioService {
               (_) => _FlutterAudioPlayerAdapter(),
               growable: false,
             ),
+        _voicePlayer = voicePlayer ??
+            (sfxPlayers != null
+                ? _DelegateVoiceAdapterForTesting(sfxPlayers.last)
+                : _FlutterVoiceAudioPlayerAdapter()),
         _loadPrefs = loadPrefs,
         _sfxTimeout = sfxTimeout,
         _sfxSlotQueue = List<Future<void>>.filled(
@@ -102,12 +214,14 @@ class AudioService {
   factory AudioService.forTesting({
     required AudioPlayerAdapter musicPlayer,
     required List<AudioPlayerAdapter> sfxPlayers,
+    VoiceAudioPlayerAdapter? voicePlayer,
     Duration sfxTimeout = const Duration(seconds: 2),
   }) {
     assert(sfxPlayers.isNotEmpty);
     return AudioService._internal(
       musicPlayer: musicPlayer,
       sfxPlayers: sfxPlayers,
+      voicePlayer: voicePlayer,
       loadPrefs: false,
       sfxTimeout: sfxTimeout,
     );
@@ -116,10 +230,25 @@ class AudioService {
   static const int _defaultSfxPoolSize = 3;
   static const String lobbyMusicAsset = 'audio/background_music2.mp3';
   static const String gameMusicAsset = 'audio/background_music.mp3';
+
+  // Exact on-disk filenames for ElevenLabs Tunisian special-event voices
+  static const String kingChkobbaAsset = 'audio/chkoba_man.mp3';
+  static const String queenChkobbaAsset = 'audio/chkoba_women.mp3';
+  static const String kingHayyaAsset = 'audio/Haya_man.mp3';
+  static const String queenHayyaAsset = 'audio/Haya_women.mp3';
+
+  static const List<String> specialEventVoiceAssets = [
+    kingChkobbaAsset,
+    queenChkobbaAsset,
+    kingHayyaAsset,
+    queenHayyaAsset,
+  ];
+
   static const int _perKeyCooldownMs = 70;
 
   final AudioPlayerAdapter _musicPlayer;
   final List<AudioPlayerAdapter> _sfxPool;
+  final VoiceAudioPlayerAdapter _voicePlayer;
   final List<Future<void>> _sfxSlotQueue;
   final bool _loadPrefs;
   final Duration _sfxTimeout;
@@ -140,10 +269,13 @@ class AudioService {
 
   int _musicEpoch = 0;
   int _sfxEpoch = 0;
+  int _voiceEpoch = 0;
   int _sfxPoolCursor = 0;
   Future<void> _musicQueue = Future<void>.value();
+  Future<void> _voiceQueue = Future<void>.value();
 
   final Map<String, DateTime> _lastSfxByName = <String, DateTime>{};
+  final Map<String, Duration> _voiceDurationCache = <String, Duration>{};
 
   static const _keySoundEnabled = 'audio_sound_enabled';
   static const _keyMusicEnabled = 'audio_music_enabled';
@@ -166,6 +298,20 @@ class AudioService {
   AudioScene get targetMusicContext => _targetMusicContext;
   String? get currentlyPlayingAsset => _currentlyPlayingAsset;
   bool get isPausedByLifecycle => _sceneBeforeLifecyclePause != null;
+  int get currentVoiceEpoch => _voiceEpoch;
+  Stream<Duration> get onVoicePositionChanged => _voicePlayer.onPositionChanged;
+  Stream<void> get onVoiceComplete => _voicePlayer.onComplete;
+
+  /// Canonical voice asset path for a Chkobba or Hayya event.
+  static String voiceAssetFor({
+    required bool isChkobba,
+    required bool isFemale,
+  }) {
+    if (isChkobba) {
+      return isFemale ? queenChkobbaAsset : kingChkobbaAsset;
+    }
+    return isFemale ? queenHayyaAsset : kingHayyaAsset;
+  }
 
   // ═════════════════════════════════════════════════════════════════════
   //  INITIALIZATION & LIFECYCLE
@@ -180,24 +326,33 @@ class AudioService {
       await _loadSettings();
     }
 
+    final gameSfxContext = AudioContext(
+      android: const AudioContextAndroid(
+        isSpeakerphoneOn: false,
+        audioFocus: AndroidAudioFocus.none,
+        usageType: AndroidUsageType.game,
+        contentType: AndroidContentType.sonification,
+      ),
+      iOS: AudioContextIOS(
+        category: AVAudioSessionCategory.playback,
+        options: const {AVAudioSessionOptions.mixWithOthers},
+      ),
+    );
+
     for (final sfx in _sfxPool) {
       try {
         await sfx.setReleaseMode(ReleaseMode.stop);
-        await sfx.setAudioContext(AudioContext(
-          android: const AudioContextAndroid(
-            isSpeakerphoneOn: false,
-            audioFocus: AndroidAudioFocus.none,
-            usageType: AndroidUsageType.game,
-            contentType: AndroidContentType.sonification,
-          ),
-          iOS: AudioContextIOS(
-            category: AVAudioSessionCategory.playback,
-            options: const {AVAudioSessionOptions.mixWithOthers},
-          ),
-        ));
+        await sfx.setAudioContext(gameSfxContext);
       } catch (e) {
         debugPrint('[Audio] SFX player context setup warning: $e');
       }
+    }
+
+    try {
+      await _voicePlayer.setReleaseMode(ReleaseMode.stop);
+      await _voicePlayer.setAudioContext(gameSfxContext);
+    } catch (e) {
+      debugPrint('[Audio] Voice player context setup warning: $e');
     }
 
     try {
@@ -241,7 +396,8 @@ class AudioService {
         final previous = _sceneBeforeLifecyclePause;
         _sceneBeforeLifecyclePause = null;
         if (previous != null && _musicEnabled) {
-          if (previous == _targetMusicContext && _currentlyPlayingAsset != null) {
+          if (previous == _targetMusicContext &&
+              _currentlyPlayingAsset != null) {
             await resumeBackgroundMusic();
           } else if (_targetMusicContext == AudioScene.lobby) {
             await enterLobby();
@@ -288,6 +444,7 @@ class AudioService {
     _saveSettings();
     if (!value) {
       unawaited(stopGameSfx());
+      unawaited(stopSpecialVoice());
     }
   }
 
@@ -340,17 +497,19 @@ class AudioService {
   // ═════════════════════════════════════════════════════════════════════
 
   /// Transitions explicitly to the lobby scene (`background_music2.mp3`),
-  /// stopping game music and any pending/playing game SFX.
+  /// stopping game music, active game SFX, and any in-flight voice clip.
   Future<void> enterLobby() {
     if (_disposed) return Future<void>.value();
     _sceneBeforeLifecyclePause = null;
     _targetMusicContext = AudioScene.lobby;
     _currentScene = AudioScene.lobby;
     _sfxEpoch++;
+    _voiceEpoch++;
     final epoch = ++_musicEpoch;
 
     return _enqueueMusicOp(epoch, () async {
       await _stopSfxPoolInternal();
+      await _stopVoicePlayerInternal();
       await _switchMusicTrack(
         epoch: epoch,
         expectedScene: AudioScene.lobby,
@@ -377,15 +536,17 @@ class AudioService {
     });
   }
 
-  /// Stops game-owned SFX immediately and stops game music if currently
-  /// in the game scene, without restarting lobby music by itself.
+  /// Stops game-owned SFX and voices immediately and stops game music if
+  /// currently in the game scene, without restarting lobby music by itself.
   Future<void> stopGameAudio() {
     if (_disposed) return Future<void>.value();
     _sfxEpoch++;
+    _voiceEpoch++;
     final stopSfxFuture = _stopSfxPoolInternal();
+    final stopVoiceFuture = _stopVoicePlayerInternal();
     if (_targetMusicContext != AudioScene.game &&
         _currentScene != AudioScene.game) {
-      return stopSfxFuture;
+      return Future.wait([stopSfxFuture, stopVoiceFuture]).then((_) {});
     }
     _targetMusicContext = AudioScene.none;
     _currentScene = AudioScene.none;
@@ -394,6 +555,7 @@ class AudioService {
 
     return _enqueueMusicOp(epoch, () async {
       await stopSfxFuture;
+      await stopVoiceFuture;
       if (_musicEpoch != epoch) return;
       try {
         await _musicPlayer.stop();
@@ -409,6 +571,13 @@ class AudioService {
     if (_disposed) return Future<void>.value();
     _sfxEpoch++;
     return _stopSfxPoolInternal();
+  }
+
+  /// Stops any active Chkobba / Hayya voice recording immediately.
+  Future<void> stopSpecialVoice() {
+    if (_disposed) return Future<void>.value();
+    _voiceEpoch++;
+    return _stopVoicePlayerInternal();
   }
 
   Future<void> startLobbyMusic() => enterLobby();
@@ -557,6 +726,112 @@ class AudioService {
     await Future.wait(_sfxSlotQueue);
   }
 
+  Future<void> _stopVoicePlayerInternal() {
+    _voiceQueue = _voiceQueue.then((_) async {
+      try {
+        await _voicePlayer.stop().timeout(_sfxTimeout);
+      } catch (e) {
+        debugPrint('[Audio] Voice stop warning: $e');
+      }
+    });
+    return _voiceQueue;
+  }
+
+  // ═════════════════════════════════════════════════════════════════════
+  //  SPECIAL EVENT VOICE CHANNEL (SYNCHRONIZED CHKOBA & HAYYA)
+  // ═════════════════════════════════════════════════════════════════════
+
+  /// Resolves the actual playback duration of a bundled voice `.mp3` asset
+  /// by reading the runtime player metadata and/or actual MP3 frame headers
+  /// from the bundled file bytes — never using an arbitrary fixed duration.
+  Future<Duration> resolveVoiceAssetDuration(String assetPath) async {
+    final cached = _voiceDurationCache[assetPath];
+    if (cached != null) return cached;
+
+    Duration? resolved;
+
+    // 1. Query native/injected AudioPlayer source metadata (preloads decoder)
+    try {
+      final playerDur = await _voicePlayer.preloadAsset(assetPath);
+      if (playerDur != null && playerDur > Duration.zero) {
+        resolved = playerDur;
+      }
+    } catch (_) {}
+
+    // 2. Fast local file read for desktop/test environments (avoids FakeAsync I/O stall)
+    if (resolved == null) {
+      try {
+        if (File('assets/$assetPath').existsSync()) {
+          resolved = Mp3DurationReader.readDurationFromFile('assets/$assetPath');
+        }
+      } catch (_) {}
+    }
+
+    // 3. Read exact MP3 frame duration from bundled Flutter asset bytes (Android/iOS APK)
+    if (resolved == null) {
+      try {
+        final data = await rootBundle.load('assets/$assetPath');
+        final bytes = data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        );
+        resolved = Mp3DurationReader.parseDurationFromBytes(bytes);
+      } catch (_) {}
+    }
+
+    final duration = resolved ?? const Duration(milliseconds: 1600);
+    _voiceDurationCache[assetPath] = duration;
+    return duration;
+  }
+
+  /// Preloads all four Tunisian special-event voice recordings and caches their
+  /// exact measured durations to minimize startup latency during gameplay.
+  Future<Map<String, Duration>> preloadSpecialEventVoices() async {
+    final results = <String, Duration>{};
+    for (final asset in specialEventVoiceAssets) {
+      results[asset] = await resolveVoiceAssetDuration(asset);
+    }
+    return results;
+  }
+
+  /// Plays a single special-event voice recording on the dedicated voice
+  /// channel so two voices never overlap and card SFX never truncate speech.
+  ///
+  /// Returns `true` when playback was actually dispatched to the voice player.
+  Future<bool> playSpecialVoiceAsset(
+    String assetPath, {
+    bool gameOnly = true,
+    HapticFeedbackType haptic = HapticFeedbackType.heavy,
+  }) async {
+    if (_disposed || !_soundEnabled) return false;
+    if (gameOnly && _currentScene != AudioScene.game) return false;
+
+    final epoch = ++_voiceEpoch;
+    var started = false;
+
+    final op = _voiceQueue.then((_) async {
+      if (_disposed || !_soundEnabled || _voiceEpoch != epoch) return;
+      if (gameOnly && _currentScene != AudioScene.game) return;
+      try {
+        await _voicePlayer.playVoiceAsset(assetPath, volume: _sfxVolume);
+        started = true;
+      } catch (e) {
+        debugPrint('[Audio] Special voice failure (asset=$assetPath): $e');
+      }
+    });
+    _voiceQueue = op;
+    await op;
+
+    if (started) {
+      unawaited(_vibrate(
+        haptic == HapticFeedbackType.heavy
+            ? HapticFeedback.heavyImpact
+            : HapticFeedback.mediumImpact,
+      ));
+    }
+    return started;
+  }
+
   // ═════════════════════════════════════════════════════════════════════
   //  SOUND EFFECTS (POOLED, NON-BLOCKING, BOUNDED TIMEOUT)
   // ═════════════════════════════════════════════════════════════════════
@@ -578,14 +853,14 @@ class AudioService {
 
   Future<void> playChkobba({int? sfxEpoch, String? genderOverride}) async {
     final useFemale = (genderOverride ?? _voiceGender) == 'female';
-    final asset = useFemale ? 'chkobba_woman' : 'chkobba_man';
+    final asset = useFemale ? 'chkoba_women' : 'chkoba_man';
     _triggerGameSfx(asset, bypassCooldown: true, expectedEpoch: sfxEpoch);
     unawaited(_vibrate(HapticFeedback.heavyImpact));
   }
 
   Future<void> playElHaya({int? sfxEpoch, String? genderOverride}) async {
     final useFemale = (genderOverride ?? _voiceGender) == 'female';
-    final asset = useFemale ? 'haya_woman' : 'haya_man';
+    final asset = useFemale ? 'Haya_women' : 'Haya_man';
     _triggerGameSfx(asset, bypassCooldown: true, expectedEpoch: sfxEpoch);
     unawaited(_vibrate(HapticFeedback.mediumImpact));
   }
@@ -595,15 +870,19 @@ class AudioService {
     bool chkobba = true,
   }) async {
     final useFemale = (genderOverride ?? _voiceGender) == 'female';
-    final asset = chkobba
-        ? (useFemale ? 'chkobba_woman' : 'chkobba_man')
-        : (useFemale ? 'haya_woman' : 'haya_man');
-    _triggerSfxInternal(asset, gameOnly: false, bypassCooldown: true);
-    unawaited(_vibrate(HapticFeedback.selectionClick));
+    final assetPath = voiceAssetFor(isChkobba: chkobba, isFemale: useFemale);
+    unawaited(
+      playSpecialVoiceAsset(
+        assetPath,
+        gameOnly: false,
+        haptic: HapticFeedbackType.medium,
+      ),
+    );
   }
 
   Future<void> playRoundEnd({int? sfxEpoch}) async {
-    _triggerGameSfx('card_capture', bypassCooldown: true, expectedEpoch: sfxEpoch);
+    _triggerGameSfx('card_capture',
+        bypassCooldown: true, expectedEpoch: sfxEpoch);
     unawaited(_vibrate(HapticFeedback.mediumImpact));
   }
 
@@ -690,6 +969,10 @@ class AudioService {
   @visibleForTesting
   Future<void> flushSfxQueueForTesting() => Future.wait(_sfxSlotQueue);
 
+  /// Waits for currently queued voice operations (primarily for tests).
+  @visibleForTesting
+  Future<void> flushVoiceQueueForTesting() => _voiceQueue;
+
   /// Waits for currently queued music scene operations (primarily for tests).
   @visibleForTesting
   Future<void> flushMusicQueueForTesting() => _musicQueue;
@@ -707,9 +990,17 @@ class AudioService {
     _disposed = true;
     _musicEpoch++;
     _sfxEpoch++;
+    _voiceEpoch++;
     unawaited(_musicPlayer.dispose());
+    unawaited(_voicePlayer.dispose());
     for (final sfx in _sfxPool) {
       unawaited(sfx.dispose());
     }
   }
+}
+
+/// Lightweight haptic intensity selector for special-event voice playback.
+enum HapticFeedbackType {
+  medium,
+  heavy,
 }

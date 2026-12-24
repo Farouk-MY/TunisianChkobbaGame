@@ -5,8 +5,10 @@ import 'package:provider/provider.dart';
 import 'dart:math' as math;
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/services/auth_service.dart';
+import '../../../profile/data/services/statistics_service.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -88,7 +90,12 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
 
     try {
       final authService = Provider.of<AuthService>(context, listen: false);
-      await authService.signInWithGoogle();
+      final statsService = context.read<StatisticsService>();
+      final wasAnonymous = authService.isAnonymous;
+      final response = await authService.signInWithGoogle();
+      if (wasAnonymous && response.user != null) {
+        await statsService.migrateGuestToAccount(response.user!.id);
+      }
 
       if (mounted) {
         Navigator.pushReplacementNamed(context, '/home');
@@ -104,20 +111,29 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(
-              content: Text('Connexion Google annulée.'),
+            SnackBar(
+              content: Text(context.l10n.loginGoogleCancelled),
               behavior: SnackBarBehavior.floating,
-              duration: Duration(seconds: 2),
+              duration: const Duration(seconds: 2),
             ),
           );
         return;
       }
 
+      final l10n = context.l10n;
+      final localizedMsg = switch (e.type) {
+        GoogleAuthFailureType.developerConfig => l10n.authErrDeveloperConfig,
+        GoogleAuthFailureType.networkOrSupabase => l10n.authErrNetwork,
+        GoogleAuthFailureType.playServicesUnavailable =>
+          l10n.authErrPlayServices,
+        _ => e.userMessage,
+      };
+
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text(e.userMessage),
+            content: Text(localizedMsg),
             backgroundColor: Colors.redAccent,
             behavior: SnackBarBehavior.floating,
             duration: const Duration(seconds: 5),
@@ -136,7 +152,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           ..showSnackBar(
             SnackBar(
               content: Text(
-                'Erreur de connexion: ${e.toString().split(']').last.trim()}',
+                context.l10n.loginConnectionError(
+                  e.toString().split(']').last.trim(),
+                ),
               ),
               backgroundColor: Colors.redAccent,
               behavior: SnackBarBehavior.floating,
@@ -221,7 +239,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             },
           ),
         ),
-
         Positioned(
           top: 80,
           right: 100,
@@ -312,6 +329,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   }
 
   Widget _buildLogo(ThemeProvider themeProvider) {
+    final l10n = context.l10n;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -321,23 +339,22 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              _buildMiniCard(AppStrings.heartSymbol, AppColors.primaryRed, -10, 0),
+              _buildMiniCard(
+                  AppStrings.heartSymbol, AppColors.primaryRed, -10, 0),
               _buildMiniCard(AppStrings.diamondSymbol, AppColors.gold, 10, 2),
             ],
           ),
         ),
-
         const SizedBox(height: 16),
-
         ShaderMask(
           shaderCallback: (bounds) => LinearGradient(
             colors: themeProvider.isRedTheme
                 ? [AppColors.white, AppColors.gold]
                 : [AppColors.primaryRed, AppColors.gold],
           ).createShader(bounds),
-          child: const Text(
-            AppStrings.appName,
-            style: TextStyle(
+          child: Text(
+            l10n.brandName,
+            style: const TextStyle(
               fontSize: 42,
               fontWeight: FontWeight.w900,
               color: AppColors.white,
@@ -345,9 +362,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             ),
           ),
         ),
-
         const SizedBox(height: 8),
-
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
@@ -362,7 +377,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             ),
           ),
           child: Text(
-            AppStrings.traditionalGame,
+            l10n.traditionalGameBadge,
             style: TextStyle(
               fontSize: 11,
               color: themeProvider.accentColor,
@@ -374,13 +389,15 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildMiniCard(String symbol, Color color, double offsetX, double animOffset) {
+  Widget _buildMiniCard(
+      String symbol, Color color, double offsetX, double animOffset) {
     return AnimatedBuilder(
       animation: _cardController,
       builder: (context, child) {
         return Transform.translate(
           offset: Offset(
-            offsetX + 2 * math.sin(_cardController.value * 2 * math.pi + animOffset),
+            offsetX +
+                2 * math.sin(_cardController.value * 2 * math.pi + animOffset),
             2 * math.sin(_cardController.value * 2 * math.pi + animOffset + 1),
           ),
           child: Container(
@@ -440,30 +457,50 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         mainAxisSize: MainAxisSize.min,
         children: [
           _buildSocialButton(
-            'Google',
+            context.l10n.loginContinueGoogle,
             Icons.g_mobiledata,
             AppColors.white,
             themeProvider,
             isGoogle: true,
           ),
-
-          SizedBox(height: compact ? 14 : 20),
-
-          _buildDivider(themeProvider),
-
+          SizedBox(height: compact ? 10 : 12),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: OutlinedButton.icon(
+              onPressed:
+                  _isLoading ? null : () => _showEmailAuthSheet(themeProvider),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: themeProvider.textColor,
+                side: BorderSide(color: themeProvider.borderColor),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.email_outlined, size: 20),
+              label: Text(
+                context.l10n.loginWithEmailButton,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
           SizedBox(height: compact ? 12 : 16),
-
+          _buildDivider(themeProvider),
+          SizedBox(height: compact ? 12 : 16),
           _buildGuestButton(themeProvider),
-
           SizedBox(height: compact ? 12 : 18),
-
           _buildFooter(themeProvider),
         ],
       ),
     );
   }
 
-  Widget _buildSocialButton(String label, IconData icon, Color bgColor, ThemeProvider themeProvider, {bool isGoogle = false}) {
+  Widget _buildSocialButton(
+      String label, IconData icon, Color bgColor, ThemeProvider themeProvider,
+      {bool isGoogle = false}) {
     final isLoadingThis = _isLoading && _loadingProvider == label;
 
     return SizedBox(
@@ -482,10 +519,10 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         ),
         icon: isLoadingThis
             ? const SizedBox(
-          width: 20,
-          height: 20,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        )
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
             : Icon(icon, size: 24),
         label: Text(
           label,
@@ -505,7 +542,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Text(
-            AppStrings.or,
+            context.l10n.loginOr,
             style: TextStyle(
               color: themeProvider.secondaryTextColor,
               fontWeight: FontWeight.w500,
@@ -529,9 +566,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             borderRadius: BorderRadius.circular(12),
           ),
         ),
-        child: const Text(
-          AppStrings.continueAsGuest,
-          style: TextStyle(
+        child: Text(
+          context.l10n.loginContinueGuest,
+          style: const TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
           ),
@@ -541,25 +578,26 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   }
 
   Widget _buildFooter(ThemeProvider themeProvider) {
+    final l10n = context.l10n;
     return Text.rich(
       TextSpan(
-        text: AppStrings.byContinuing,
+        text: l10n.loginByContinuing,
         style: TextStyle(
           color: themeProvider.secondaryTextColor,
           fontSize: 11,
         ),
         children: [
           TextSpan(
-            text: ' ${AppStrings.terms}',
+            text: ' ${l10n.loginTerms}',
             style: TextStyle(
               color: themeProvider.accentColor,
               fontWeight: FontWeight.w600,
               decoration: TextDecoration.underline,
             ),
           ),
-          const TextSpan(text: AppStrings.and),
+          TextSpan(text: l10n.loginAnd),
           TextSpan(
-            text: AppStrings.privacy,
+            text: l10n.loginPrivacy,
             style: TextStyle(
               color: themeProvider.accentColor,
               fontWeight: FontWeight.w600,
@@ -570,5 +608,201 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       ),
       textAlign: TextAlign.center,
     );
+  }
+
+  Future<void> _showEmailAuthSheet(ThemeProvider themeProvider) async {
+    final l10n = context.l10n;
+    final emailCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    var isSignUp = false;
+    var submitting = false;
+    String? errorMsg;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor:
+          themeProvider.isRedTheme ? const Color(0xFF2B0A10) : AppColors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                24,
+                20,
+                24,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      isSignUp ? l10n.loginRegisterTitle : l10n.loginEmailTitle,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: themeProvider.textColor,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    if (isSignUp) ...[
+                      TextField(
+                        controller: nameCtrl,
+                        style: TextStyle(color: themeProvider.textColor),
+                        decoration: InputDecoration(
+                          labelText: l10n.loginDisplayNameHint,
+                          prefixIcon: const Icon(Icons.person_outline),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    TextField(
+                      controller: emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      style: TextStyle(color: themeProvider.textColor),
+                      decoration: InputDecoration(
+                        labelText: l10n.loginEmailHint,
+                        prefixIcon: const Icon(Icons.email_outlined),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: passCtrl,
+                      obscureText: true,
+                      style: TextStyle(color: themeProvider.textColor),
+                      decoration: InputDecoration(
+                        labelText: l10n.loginPasswordHint,
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    if (errorMsg != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        errorMsg!,
+                        style: const TextStyle(
+                          color: Colors.redAccent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: submitting
+                          ? null
+                          : () async {
+                              final email = emailCtrl.text.trim();
+                              final pass = passCtrl.text;
+                              final name = nameCtrl.text.trim();
+                              if (!email.contains('@') || pass.length < 6) {
+                                setSheetState(() {
+                                  errorMsg = l10n.authErrInvalidCredentials;
+                                });
+                                return;
+                              }
+                              setSheetState(() {
+                                submitting = true;
+                                errorMsg = null;
+                              });
+                              try {
+                                final auth = context.read<AuthService>();
+                                final stats = context.read<StatisticsService>();
+                                final wasAnonymous = auth.isAnonymous;
+                                final res = isSignUp
+                                    ? await auth.signUpWithEmail(
+                                        email: email,
+                                        password: pass,
+                                        displayName:
+                                            name.isEmpty ? 'Player' : name,
+                                      )
+                                    : await auth.signInWithEmail(
+                                        email: email,
+                                        password: pass,
+                                      );
+                                if (wasAnonymous && res.user != null) {
+                                  await stats
+                                      .migrateGuestToAccount(res.user!.id);
+                                }
+                                if (sheetCtx.mounted) {
+                                  Navigator.pop(sheetCtx);
+                                }
+                                if (mounted) {
+                                  Navigator.pushReplacementNamed(
+                                      context, '/home');
+                                }
+                              } catch (e) {
+                                final msg = e.toString().toLowerCase();
+                                setSheetState(() {
+                                  submitting = false;
+                                  errorMsg = msg.contains('network') ||
+                                          msg.contains('socket')
+                                      ? l10n.authErrNetwork
+                                      : l10n.authErrInvalidCredentials;
+                                });
+                              }
+                            },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.gold,
+                        foregroundColor: AppColors.darkRed,
+                        minimumSize: const Size.fromHeight(48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: submitting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Text(
+                              isSignUp
+                                  ? l10n.loginSubmitSignUp
+                                  : l10n.loginSubmitSignIn,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: submitting
+                          ? null
+                          : () => setSheetState(() {
+                                isSignUp = !isSignUp;
+                                errorMsg = null;
+                              }),
+                      child: Text(
+                        isSignUp
+                            ? l10n.loginSwitchToSignIn
+                            : l10n.loginSwitchToSignUp,
+                        style: TextStyle(color: themeProvider.accentColor),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    emailCtrl.dispose();
+    passCtrl.dispose();
+    nameCtrl.dispose();
   }
 }

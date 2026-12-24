@@ -9,7 +9,8 @@ class SupabaseConstants {
   static const String url = 'https://iomgniafrprrlggyqeec.supabase.co';
 
   /// Your Supabase anon/public key
-  static const String anonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlvbWduaWFmcnBycmxnZ3lxZWVjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE4NjQyMTAsImV4cCI6MjA4NzQ0MDIxMH0.ZE_ZvHdJIlXcUQ6YAjw45a3KI9COzHZTs1RgFxPNeCg';
+  static const String anonKey =
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlvbWduaWFmcnBycmxnZ3lxZWVjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE4NjQyMTAsImV4cCI6MjA4NzQ0MDIxMH0.ZE_ZvHdJIlXcUQ6YAjw45a3KI9COzHZTs1RgFxPNeCg';
 
   /// Deep link scheme for the app
   static const String deepLinkScheme = 'chkobba';

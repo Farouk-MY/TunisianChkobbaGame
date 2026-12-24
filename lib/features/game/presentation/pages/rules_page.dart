@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../../../core/theme/theme_provider.dart';
 
 /// Game rules and help page
@@ -11,6 +12,7 @@ class RulesPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Consumer<ThemeProvider>(
       builder: (context, themeProvider, child) {
         return Scaffold(
@@ -31,69 +33,36 @@ class RulesPage extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _buildSection(
-                            '🎯 Objectif',
-                            'Le but du jeu est d\'atteindre le score cible (11, 21 ou 31 points) en capturant des cartes sur la table.',
+                            '🎯 ${l10n.rulesGoalTitle}',
+                            l10n.rulesGoalBody,
                             themeProvider,
                           ),
                           _buildSection(
-                            '🃏 Le Jeu de Cartes',
-                            'Le jeu utilise un jeu de 40 cartes (As à 7, Valet, Dame, Roi).\n\n'
-                            '• As = 1 point\n'
-                            '• 2 à 7 = valeur nominale\n'
-                            '• Valet = 8\n'
-                            '• Dame = 9\n'
-                            '• Roi = 10',
+                            '🃏 ${l10n.rulesDeckTitle}',
+                            l10n.rulesDeckBody,
                             themeProvider,
                           ),
                           _buildSection(
-                            '👆 Comment Jouer',
-                            '1. Chaque joueur reçoit 3 cartes\n'
-                            '2. 4 cartes sont placées sur la table\n'
-                            '3. À votre tour, jouez une carte:\n'
-                            '   • Si elle correspond à une carte sur la table, capturez-la\n'
-                            '   • Si elle correspond à une somme, capturez toutes les cartes\n'
-                            '   • Sinon, déposez la carte sur la table',
+                            '👆 ${l10n.rulesPlayTitle}',
+                            l10n.rulesPlayBody,
                             themeProvider,
                           ),
                           _buildSection(
-                            '⭐ CHKOBBA!',
-                            'Quand vous videz la table en capturant toutes les cartes, '
-                            'vous marquez une CHKOBBA (+1 point bonus)!\n\n'
-                            'C\'est le coup le plus excitant du jeu!',
+                            '⭐ ${l10n.rulesChkobbaTitle}',
+                            l10n.rulesChkobbaBody,
                             themeProvider,
                             isHighlight: true,
                           ),
                           _buildSection(
-                            '📊 Calcul des Points',
-                            '• Plus de cartes capturées: +1 point\n'
-                            '• Plus de carreaux: +1 point\n'
-                            '• 7 de Carreau (Bermila): +1 point\n'
-                            '• Chaque Chkobba: +1 point',
+                            '📊 ${l10n.rulesScoringTitle}',
+                            l10n.rulesScoringBody,
                             themeProvider,
                           ),
                           _buildSection(
-                            '💎 Le 7 de Carreau',
-                            'La carte la plus précieuse! Celui qui capture le 7 de carreau '
-                            'gagne automatiquement 1 point.\n\n'
-                            'On l\'appelle aussi "Bermila" ou "Setta".',
+                            '🏆 ${l10n.rulesVictoryTitle}',
+                            l10n.rulesVictoryBody,
                             themeProvider,
                             isHighlight: true,
-                          ),
-                          _buildSection(
-                            '🎮 Contrôles',
-                            '• Glissez-déposez vos cartes sur la table\n'
-                            '• Tapez sur les cartes de table pour les sélectionner\n'
-                            '• Le timer vous donne 60 secondes par tour\n'
-                            '• L\'IA joue automatiquement après vous',
-                            themeProvider,
-                          ),
-                          _buildSection(
-                            '🏆 Stratégies',
-                            '• Gardez le compte des cartes jouées\n'
-                            '• Priorité au 7 de carreau\n'
-                            '• Évitez de laisser des opportunités de Chkobba\n'
-                            '• Essayez de vider la table quand possible',
-                            themeProvider,
                           ),
                           const SizedBox(height: 40),
                         ],
@@ -129,7 +98,7 @@ class RulesPage extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Text(
-            'Règles du Jeu',
+            context.l10n.homeRulesTitle,
             style: TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.bold,
@@ -155,7 +124,10 @@ class RulesPage extends StatelessWidget {
             ? LinearGradient(
                 colors: themeProvider.isRedTheme
                     ? [AppColors.goldOpacity(0.2), AppColors.goldOpacity(0.1)]
-                    : [AppColors.goldOpacity(0.15), AppColors.goldOpacity(0.05)],
+                    : [
+                        AppColors.goldOpacity(0.15),
+                        AppColors.goldOpacity(0.05)
+                      ],
               )
             : null,
         color: isHighlight
@@ -190,9 +162,7 @@ class RulesPage extends StatelessWidget {
             style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.bold,
-              color: isHighlight
-                  ? AppColors.gold
-                  : themeProvider.textColor,
+              color: isHighlight ? AppColors.gold : themeProvider.textColor,
             ),
           ),
           const SizedBox(height: 10),

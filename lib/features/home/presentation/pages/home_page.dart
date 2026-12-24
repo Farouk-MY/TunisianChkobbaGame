@@ -5,13 +5,16 @@ import 'package:provider/provider.dart';
 import 'dart:math' as math;
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../../../core/localization/app_directionality.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/services/audio_service.dart';
-import '../../../../core/services/game_history_service.dart';
 import '../../../../core/services/profile_service.dart';
+import '../../../profile/data/services/statistics_service.dart';
+import '../../../social/data/social_provider.dart';
+import '../../../wallet/data/wallet_provider.dart';
 import '../../../game/presentation/pages/game_board_page.dart';
 import '../../../game/presentation/widgets/game_setup_dialog.dart';
-
 
 class ChkobaHomePage extends StatefulWidget {
   const ChkobaHomePage({super.key});
@@ -20,7 +23,8 @@ class ChkobaHomePage extends StatefulWidget {
   State<ChkobaHomePage> createState() => _ChkobaHomePageState();
 }
 
-class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStateMixin {
+class _ChkobaHomePageState extends State<ChkobaHomePage>
+    with TickerProviderStateMixin {
   late AnimationController _fadeController;
   late AnimationController _cardController;
   late AnimationController _sparkleController;
@@ -29,26 +33,12 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
 
   late Animation<double> _fadeAnimation;
 
-  // Local game history (highest score from local storage)
-  int _highestScore = 0;
-
   @override
   void initState() {
     super.initState();
     _initAnimations();
     _initAudio();
-    _loadHighScore();
   }
-
-  Future<void> _loadHighScore() async {
-    final stats = await GameHistoryService.getPlayerStats();
-    if (!mounted) return;
-    setState(() {
-      _highestScore = stats.highestScore;
-    });
-  }
-
-
 
   void _initAudio() async {
     await _audioService.initialize();
@@ -122,7 +112,8 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
       ).then((_) {
         if (!mounted) return;
         _audioService.enterLobby();
-        _loadHighScore();
+        context.read<StatisticsService>().refresh();
+        context.read<WalletProvider>().refresh();
       });
     }
   }
@@ -240,7 +231,8 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                         -12 + 2 * math.sin(_cardController.value * 2 * math.pi),
                         math.sin(_cardController.value * 2 * math.pi + 1),
                       ),
-                      child: _buildMiniCard(AppStrings.heartSymbol, AppColors.primaryRed),
+                      child: _buildMiniCard(
+                          AppStrings.heartSymbol, AppColors.primaryRed),
                     );
                   },
                 ),
@@ -249,10 +241,14 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                   builder: (context, child) {
                     return Transform.translate(
                       offset: Offset(
-                        12 + 2 * math.sin(_cardController.value * 2 * math.pi + 2),
+                        12 +
+                            2 *
+                                math.sin(
+                                    _cardController.value * 2 * math.pi + 2),
                         math.sin(_cardController.value * 2 * math.pi + 3),
                       ),
-                      child: _buildMiniCard(AppStrings.diamondSymbol, AppColors.gold),
+                      child: _buildMiniCard(
+                          AppStrings.diamondSymbol, AppColors.gold),
                     );
                   },
                 ),
@@ -268,9 +264,9 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                   ? [AppColors.white, AppColors.gold]
                   : [AppColors.primaryRed, AppColors.gold],
             ).createShader(bounds),
-            child: const Text(
-              AppStrings.appName,
-              style: TextStyle(
+            child: Text(
+              context.l10n.brandName,
+              style: const TextStyle(
                 fontSize: 28,
                 fontWeight: FontWeight.w900,
                 color: AppColors.white,
@@ -279,6 +275,109 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
           ),
 
           const Spacer(),
+
+          // Wallet coin pill
+          Consumer<WalletProvider>(
+            builder: (context, wallet, _) {
+              final available = wallet.summary.availableCoins;
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: InkWell(
+                  onTap: () {
+                    _audioService.playButtonTap();
+                    Navigator.pushNamed(context, '/wallet');
+                  },
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.goldOpacity(0.18),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: AppColors.goldOpacity(0.5)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.monetization_on_rounded,
+                          color: AppColors.gold,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 4),
+                        LtrProtectedText(
+                          '$available',
+                          style: TextStyle(
+                            color: themeProvider.textColor,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+
+          // Friends button
+          IconButton(
+            tooltip: context.l10n.termFriends,
+            onPressed: () {
+              _audioService.playButtonTap();
+              Navigator.pushNamed(context, '/friends');
+            },
+            icon: Icon(Icons.group_rounded, color: themeProvider.textColor),
+          ),
+
+          // Notifications bell with unread badge
+          Consumer<SocialProvider>(
+            builder: (context, social, _) {
+              final unread = social.unreadNotificationCount;
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  IconButton(
+                    tooltip: context.l10n.termNotifications,
+                    onPressed: () {
+                      _audioService.playButtonTap();
+                      Navigator.pushNamed(context, '/notifications');
+                    },
+                    icon: Icon(
+                      Icons.notifications_rounded,
+                      color: themeProvider.textColor,
+                    ),
+                  ),
+                  if (unread > 0)
+                    PositionedDirectional(
+                      top: 6,
+                      end: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.gold,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          unread > 9 ? '9+' : '$unread',
+                          style: const TextStyle(
+                            color: AppColors.darkRed,
+                            fontSize: 9,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
 
           // Theme Toggle
           IconButton(
@@ -334,13 +433,15 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
         ),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: themeProvider.borderColor),
-        boxShadow: themeProvider.isRedTheme ? null : [
-          BoxShadow(
-            color: AppColors.grey300.withOpacity(0.3),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        boxShadow: themeProvider.isRedTheme
+            ? null
+            : [
+                BoxShadow(
+                  color: AppColors.grey300.withOpacity(0.3),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -354,7 +455,7 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
               ),
               const SizedBox(width: 6),
               Text(
-                'Modes de Jeu',
+                context.l10n.homeGameModes,
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
@@ -363,9 +464,7 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
               ),
             ],
           ),
-
           const SizedBox(height: 8),
-
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -384,8 +483,8 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                   children: [
                     RepaintBoundary(
                       child: _buildGameModeCard(
-                        'Partie Rapide',
-                        '1 vs 1 • IA',
+                        context.l10n.homeQuickPlayTitle,
+                        context.l10n.homeQuickPlaySubtitle,
                         Icons.flash_on,
                         _startQuickGame,
                         themeProvider,
@@ -393,22 +492,22 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                       ),
                     ),
                     _buildGameModeCard(
-                      'Multijoueur',
-                      'En ligne',
+                      context.l10n.homeMultiplayerTitle,
+                      context.l10n.homeMultiplayerSubtitle,
                       Icons.people,
                       () => Navigator.pushNamed(context, '/lobby'),
                       themeProvider,
                     ),
                     _buildGameModeCard(
-                      'Tutoriel',
-                      'Apprendre',
+                      context.l10n.homeTutorialTitle,
+                      context.l10n.homeTutorialSubtitle,
                       Icons.school,
                       () => Navigator.pushNamed(context, '/tutorial'),
                       themeProvider,
                     ),
                     _buildGameModeCard(
-                      'Règles',
-                      'Guide officiel',
+                      context.l10n.homeRulesTitle,
+                      context.l10n.homeRulesSubtitle,
                       Icons.menu_book_rounded,
                       () => Navigator.pushNamed(context, '/rules'),
                       themeProvider,
@@ -424,14 +523,14 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
   }
 
   Widget _buildGameModeCard(
-      String title,
-      String subtitle,
-      IconData icon,
-      VoidCallback onTap,
-      ThemeProvider themeProvider, {
-        bool isPrimary = false,
-        bool isComingSoon = false,
-      }) {
+    String title,
+    String subtitle,
+    IconData icon,
+    VoidCallback onTap,
+    ThemeProvider themeProvider, {
+    bool isPrimary = false,
+    bool isComingSoon = false,
+  }) {
     return AnimatedBuilder(
       animation: isPrimary ? _pulseController : _fadeController,
       builder: (context, child) {
@@ -447,15 +546,19 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
               onTap: onTap,
               borderRadius: BorderRadius.circular(10),
               child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                padding:
+                    const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
                 decoration: BoxDecoration(
                   gradient: isPrimary
                       ? AppColors.goldGradient
                       : LinearGradient(
-                    colors: themeProvider.isRedTheme
-                        ? [AppColors.whiteOpacity(0.15), AppColors.whiteOpacity(0.05)]
-                        : [AppColors.white, AppColors.grey50],
-                  ),
+                          colors: themeProvider.isRedTheme
+                              ? [
+                                  AppColors.whiteOpacity(0.15),
+                                  AppColors.whiteOpacity(0.05)
+                                ]
+                              : [AppColors.white, AppColors.grey50],
+                        ),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
                     color: isPrimary
@@ -508,18 +611,19 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                       ),
                     ),
                     if (isComingSoon)
-                      Positioned(
+                      PositionedDirectional(
                         top: 4,
-                        right: 4,
+                        end: 4,
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1),
                           decoration: BoxDecoration(
                             color: AppColors.gold,
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            'Bientôt',
-                            style: TextStyle(
+                            context.l10n.homeComingSoon,
+                            style: const TextStyle(
                               fontSize: 7,
                               fontWeight: FontWeight.bold,
                               color: AppColors.darkRed,
@@ -538,8 +642,17 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
   }
 
   Widget _buildStatsSection(ThemeProvider themeProvider) {
-    return Consumer<ProfileService>(
-      builder: (context, profile, _) {
+    final l10n = context.l10n;
+    return Consumer2<ProfileService, StatisticsService>(
+      builder: (context, profile, statsService, _) {
+        final stats = statsService.stats;
+        final matches =
+            stats.matchesPlayed > 0 ? stats.matchesPlayed : profile.gamesPlayed;
+        final wins = stats.matchesPlayed > 0 ? stats.wins : profile.gamesWon;
+        final chkobbas = stats.matchesPlayed > 0
+            ? stats.totalChkobbas
+            : profile.totalChkobbas;
+        final bestScore = stats.highestRoundScore;
         return GestureDetector(
           onTap: () => Navigator.pushNamed(context, '/profile'),
           child: Container(
@@ -547,7 +660,10 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 colors: themeProvider.isRedTheme
-                    ? [AppColors.whiteOpacity(0.1), AppColors.whiteOpacity(0.05)]
+                    ? [
+                        AppColors.whiteOpacity(0.1),
+                        AppColors.whiteOpacity(0.05)
+                      ]
                     : [AppColors.white, AppColors.grey50],
               ),
               borderRadius: BorderRadius.circular(20),
@@ -560,14 +676,19 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.person, color: AppColors.orangeSection, size: 16),
+                      Icon(Icons.person,
+                          color: AppColors.orangeSection, size: 16),
                       const SizedBox(width: 6),
-                      Text(
-                        'Mon Profil',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          color: themeProvider.textColor,
+                      Flexible(
+                        child: Text(
+                          l10n.homeMyProfile,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: themeProvider.textColor,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       const Spacer(),
@@ -575,9 +696,7 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                           color: themeProvider.secondaryTextColor, size: 16),
                     ],
                   ),
-
                   const SizedBox(height: 12),
-
                   Center(
                     child: CircleAvatar(
                       radius: 25,
@@ -586,7 +705,7 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                           ? NetworkImage(profile.avatarUrl!)
                           : null,
                       child: profile.avatarUrl == null
-                          ? Text(
+                          ? LtrProtectedText(
                               profile.initials,
                               style: const TextStyle(
                                 fontSize: 16,
@@ -597,9 +716,7 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                           : null,
                     ),
                   ),
-
                   const SizedBox(height: 8),
-
                   Center(
                     child: Text(
                       profile.displayName,
@@ -610,18 +727,18 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                       ),
                     ),
                   ),
-
                   const SizedBox(height: 4),
-
                   Center(
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(
                         color: AppColors.gold,
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        '⚡ ${profile.eloRating} ELO · Niv. ${profile.level}',
+                        l10n.homeEloLevelBadge(
+                            profile.eloRating, profile.level),
                         style: const TextStyle(
                           fontSize: 9,
                           fontWeight: FontWeight.bold,
@@ -630,16 +747,18 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                       ),
                     ),
                   ),
-
                   const SizedBox(height: 12),
-
-                  _buildStatItem('Parties', '${profile.gamesPlayed}', Icons.games, themeProvider),
+                  _buildStatItem(l10n.homeStatMatches, '$matches', Icons.games,
+                      themeProvider),
                   const SizedBox(height: 4),
-                  _buildStatItem('Victoires', '${profile.gamesWon}', Icons.star, themeProvider),
+                  _buildStatItem(
+                      l10n.homeStatWins, '$wins', Icons.star, themeProvider),
                   const SizedBox(height: 4),
-                  _buildStatItem('Meilleur', '$_highestScore', Icons.emoji_events, themeProvider),
+                  _buildStatItem(l10n.homeStatBest, '$bestScore',
+                      Icons.emoji_events, themeProvider),
                   const SizedBox(height: 4),
-                  _buildStatItem('Chkobbas', '${profile.totalChkobbas}', Icons.auto_awesome, themeProvider),
+                  _buildStatItem(l10n.homeStatChkobbas, '$chkobbas',
+                      Icons.auto_awesome, themeProvider),
                 ],
               ),
             ),
@@ -649,7 +768,8 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
     );
   }
 
-  Widget _buildStatItem(String label, String value, IconData icon, ThemeProvider themeProvider) {
+  Widget _buildStatItem(
+      String label, String value, IconData icon, ThemeProvider themeProvider) {
     return Row(
       children: [
         Icon(icon, color: AppColors.orangeSection, size: 14),
@@ -696,26 +816,32 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   _buildQuickActionButton(
+                    Icons.bar_chart_rounded,
+                    context.l10n.termStatistics,
+                    themeProvider,
+                    () => Navigator.pushNamed(context, '/statistics'),
+                  ),
+                  _buildQuickActionButton(
                     Icons.emoji_events,
-                    'Classement',
+                    context.l10n.homeActionLeaderboard,
                     themeProvider,
                     () => Navigator.pushNamed(context, '/leaderboard'),
                   ),
                   _buildQuickActionButton(
                     Icons.history,
-                    'Historique',
+                    context.l10n.homeActionHistory,
                     themeProvider,
                     () => Navigator.pushNamed(context, '/history'),
                   ),
                   _buildQuickActionButton(
                     Icons.settings,
-                    'Paramètres',
+                    context.l10n.homeActionSettings,
                     themeProvider,
                     () => Navigator.pushNamed(context, '/settings'),
                   ),
                   _buildQuickActionButton(
                     Icons.help_outline,
-                    'Aide',
+                    context.l10n.homeActionHelp,
                     themeProvider,
                     () => Navigator.pushNamed(context, '/rules'),
                   ),
@@ -729,11 +855,11 @@ class _ChkobaHomePageState extends State<ChkobaHomePage> with TickerProviderStat
   }
 
   Widget _buildQuickActionButton(
-      IconData icon,
-      String label,
-      ThemeProvider themeProvider,
-      VoidCallback onTap,
-      ) {
+    IconData icon,
+    String label,
+    ThemeProvider themeProvider,
+    VoidCallback onTap,
+  ) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),

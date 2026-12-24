@@ -17,7 +17,9 @@ void main() {
   Card card(int rank, String suit) => Card.fromRankAndSuit(rank, suit);
 
   group('Chkobba round scoring (Carta, Dinari, 7D, Bermila, Chkobba)', () {
-    test('awards Carta, Dinari, 7 of Diamonds, Bermila (7s), and Chkobba accurately', () {
+    test(
+        'awards Carta, Dinari, 7 of Diamonds, Bermila (7s), and Chkobba accurately',
+        () {
       final p1Cards = [
         // 21 unique cards: 6 diamonds, 3 sevens (including 7D), 0 sixes
         Card.sevenOfDiamonds(),
@@ -29,7 +31,8 @@ void main() {
         card(4, GameConstants.diamonds),
         card(5, GameConstants.diamonds),
         // 13 non-diamond, non-6/7 cards (spades: 1..5,11..13 = 8; clubs: 1..5 = 5)
-        for (final r in [1, 2, 3, 4, 5, 11, 12, 13]) card(r, GameConstants.spades),
+        for (final r in [1, 2, 3, 4, 5, 11, 12, 13])
+          card(r, GameConstants.spades),
         for (final r in [1, 2, 3, 4, 5]) card(r, GameConstants.clubs),
       ];
       final p2Cards = [
@@ -43,7 +46,8 @@ void main() {
         card(11, GameConstants.diamonds),
         card(13, GameConstants.diamonds),
         // 11 non-diamond remaining cards (hearts: 1..5,11..13 = 8; clubs: 11..13 = 3)
-        for (final r in [1, 2, 3, 4, 5, 11, 12, 13]) card(r, GameConstants.hearts),
+        for (final r in [1, 2, 3, 4, 5, 11, 12, 13])
+          card(r, GameConstants.hearts),
         for (final r in [11, 12, 13]) card(r, GameConstants.clubs),
       ];
 
@@ -75,7 +79,9 @@ void main() {
       expect(s2.totalScore, 1);
     });
 
-    test('Bermila uses 6s as tiebreaker when 7s are tied and awards 0 on full tie', () {
+    test(
+        'Bermila uses 6s as tiebreaker when 7s are tied and awards 0 on full tie',
+        () {
       final p1SixWins = Player.human(id: 'p1', name: 'P1').copyWith(
         capturedCards: [
           card(7, GameConstants.hearts),
@@ -93,7 +99,8 @@ void main() {
         ],
       );
 
-      final tiebreakRound = scoreUseCase.calculateRoundScores([p1SixWins, p2TiedSevens]);
+      final tiebreakRound =
+          scoreUseCase.calculateRoundScores([p1SixWins, p2TiedSevens]);
       expect(tiebreakRound.getPlayerScore('p1')!.bermila, 1);
       expect(tiebreakRound.getPlayerScore('p2')!.bermila, 0);
 
@@ -111,12 +118,15 @@ void main() {
         ],
       );
 
-      final fullTieRound = scoreUseCase.calculateRoundScores([p1FullTie, p2FullTie]);
+      final fullTieRound =
+          scoreUseCase.calculateRoundScores([p1FullTie, p2FullTie]);
       expect(fullTieRound.getPlayerScore('p1')!.bermila, 0);
       expect(fullTieRound.getPlayerScore('p2')!.bermila, 0);
     });
 
-    test('Carta and Dinari award 0 points on ties (20-20 cards and 5-5 diamonds)', () {
+    test(
+        'Carta and Dinari award 0 points on ties (20-20 cards and 5-5 diamonds)',
+        () {
       final p1 = Player.human(id: 'p1', name: 'P1').copyWith(
         capturedCards: [
           for (final r in [1, 2, 3, 4, 5]) card(r, GameConstants.diamonds),
@@ -193,7 +203,9 @@ void main() {
       );
     });
 
-    test('PlayCardUseCase keeps roundEnd when 2-point lead is missing and ends game once achieved', () {
+    test(
+        'PlayCardUseCase keeps roundEnd when 2-point lead is missing and ends game once achieved',
+        () {
       final playCard = PlayCardUseCase(
         validateCaptureUseCase: ValidateCaptureUseCase(),
         calculateScoreUseCase: scoreUseCase,

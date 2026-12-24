@@ -16,7 +16,9 @@ Card _cardFromId(String id) {
 
 void main() {
   group('ChkobbaFeatureEncoder invariants & schema parity', () {
-    test('separates rank from capture value and maps canonical indices 0..39 uniquely', () {
+    test(
+        'separates rank from capture value and maps canonical indices 0..39 uniquely',
+        () {
       final indices = <int>{};
       for (final card in Deck.createFullDeck()) {
         indices.add(ChkobbaFeatureEncoder.cardIndex(card));
@@ -38,7 +40,9 @@ void main() {
       expect(kingHearts.value, 10);
     });
 
-    test('produces bit-for-bit identical encodings regardless of hidden deck or opponent hand', () {
+    test(
+        'produces bit-for-bit identical encodings regardless of hidden deck or opponent hand',
+        () {
       final fullDeck = Deck.createFullDeck();
       final p0Hand = fullDeck.sublist(0, 3);
       final p1Hand = fullDeck.sublist(3, 6);
@@ -102,14 +106,17 @@ void main() {
       }
     });
 
-    test('matches Python training encoder bit-for-bit across all golden_vectors_v1 cases', () {
+    test(
+        'matches Python training encoder bit-for-bit across all golden_vectors_v1 cases',
+        () {
       final fixtureFile = File(
         'test/features/ai/fixtures/golden_vectors_v1.json',
       );
       expect(
         fixtureFile.existsSync(),
         isTrue,
-        reason: 'golden_vectors_v1.json must be exported from Python training pipeline',
+        reason:
+            'golden_vectors_v1.json must be exported from Python training pipeline',
       );
 
       final payload =

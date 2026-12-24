@@ -1,12 +1,17 @@
 // lib/features/profile/presentation/pages/profile_page.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/localization/app_directionality.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/services/audio_service.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/profile_service.dart';
+import '../../../social/data/social_provider.dart';
+import '../../data/services/statistics_service.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -37,11 +42,11 @@ class _ProfilePageState extends State<ProfilePage>
         Tween<Offset>(begin: const Offset(0, 0.06), end: Offset.zero).animate(
       CurvedAnimation(parent: _ctrl, curve: Curves.easeOut),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _nameCtrl = TextEditingController(
-          text: context.read<ProfileService>().displayName);
-    });
     _nameCtrl = TextEditingController();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _nameCtrl.text = context.read<ProfileService>().displayName;
+    });
   }
 
   @override
@@ -55,22 +60,21 @@ class _ProfilePageState extends State<ProfilePage>
 
   Future<void> _logout() async {
     final theme = context.read<ThemeProvider>();
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor:
-            theme.isRedTheme ? AppColors.darkRed : AppColors.white,
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Déconnexion',
-            style: TextStyle(
-                color: theme.textColor, fontWeight: FontWeight.bold)),
-        content: Text('Voulez-vous vraiment vous déconnecter ?',
+        backgroundColor: theme.isRedTheme ? AppColors.darkRed : AppColors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(l10n.settingsLogoutDialogTitle,
+            style:
+                TextStyle(color: theme.textColor, fontWeight: FontWeight.bold)),
+        content: Text(l10n.settingsLogoutDialogBody,
             style: TextStyle(color: theme.secondaryTextColor)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Annuler',
+            child: Text(l10n.commonCancel,
                 style: TextStyle(color: theme.secondaryTextColor)),
           ),
           ElevatedButton(
@@ -81,7 +85,7 @@ class _ProfilePageState extends State<ProfilePage>
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10)),
             ),
-            child: const Text('Déconnecter'),
+            child: Text(l10n.settingsLogoutConfirm),
           ),
         ],
       ),
@@ -101,8 +105,11 @@ class _ProfilePageState extends State<ProfilePage>
         setState(() => _isLoggingOut = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content:
-                  Text('Erreur: ${e.toString().split(']').last.trim()}')),
+              content: Text(
+            context.l10n.commonErrorMessage(
+              e.toString().split(']').last.trim(),
+            ),
+          )),
         );
       }
     }
@@ -149,7 +156,34 @@ class _ProfilePageState extends State<ProfilePage>
                           delegate: SliverChildListDelegate([
                             const SizedBox(height: 20),
                             _buildStatsRow(theme, profile),
-                            const SizedBox(height: 20),
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: () =>
+                                    Navigator.pushNamed(context, '/statistics'),
+                                icon: const Icon(Icons.bar_chart_rounded,
+                                    color: AppColors.gold),
+                                label: Text(
+                                  context.l10n.profileViewStatsButton,
+                                  style: TextStyle(
+                                    color: theme.textColor,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 12),
+                                  side: const BorderSide(color: AppColors.gold),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            _buildFriendCodeCard(theme),
+                            const SizedBox(height: 16),
                             _buildNameCard(theme, profile),
                             const SizedBox(height: 16),
                             _buildGenderCard(theme, profile),
@@ -235,14 +269,14 @@ class _ProfilePageState extends State<ProfilePage>
                     onPressed: () => Navigator.pop(context),
                   ),
                 ),
-                // "Mon Profil" label top center
+                // Title top center
                 Positioned(
                   top: 16,
                   left: 0,
                   right: 0,
                   child: Center(
                     child: Text(
-                      'Mon Profil',
+                      context.l10n.profileTitle,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 18,
@@ -313,7 +347,8 @@ class _ProfilePageState extends State<ProfilePage>
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
-                    '⚡ ${profile.eloRating} ELO  ·  Niveau ${profile.level}',
+                    context.l10n
+                        .homeEloLevelBadge(profile.eloRating, profile.level),
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
@@ -333,18 +368,22 @@ class _ProfilePageState extends State<ProfilePage>
   // ─── Stats Row ────────────────────────────────────────────────────────────
 
   Widget _buildStatsRow(ThemeProvider theme, ProfileService profile) {
+    final l10n = context.l10n;
+    final career = context.watch<StatisticsService>().stats;
+    final matches =
+        career.matchesPlayed > 0 ? career.matchesPlayed : profile.gamesPlayed;
+    final wins = career.matchesPlayed > 0 ? career.wins : profile.gamesWon;
+    final chkobbas =
+        career.matchesPlayed > 0 ? career.totalChkobbas : profile.totalChkobbas;
+    final winRate = career.matchesPlayed > 0 ? career.winRate : profile.winRate;
     final stats = [
-      _StatItem('Parties', '${profile.gamesPlayed}', Icons.sports_esports,
+      _StatItem(l10n.homeStatMatches, '$matches', Icons.sports_esports,
           AppColors.blueSection),
-      _StatItem('Victoires', '${profile.gamesWon}', Icons.emoji_events,
-          AppColors.gold),
-      _StatItem('Chkobbas', '${profile.totalChkobbas}', Icons.auto_awesome,
+      _StatItem(l10n.homeStatWins, '$wins', Icons.emoji_events, AppColors.gold),
+      _StatItem(l10n.homeStatChkobbas, '$chkobbas', Icons.auto_awesome,
           AppColors.primaryRed),
-      _StatItem(
-          'Win %',
-          '${profile.winRate.toStringAsFixed(0)}%',
-          Icons.trending_up,
-          AppColors.success),
+      _StatItem(l10n.statsWinRate, '${winRate.toStringAsFixed(0)}%',
+          Icons.trending_up, AppColors.success),
     ];
 
     return Row(
@@ -354,8 +393,7 @@ class _ProfilePageState extends State<ProfilePage>
             margin: EdgeInsets.only(
               right: s == stats.last ? 0 : 8,
             ),
-            padding:
-                const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
             decoration: BoxDecoration(
               color: theme.isRedTheme
                   ? AppColors.whiteOpacity(0.08)
@@ -401,9 +439,16 @@ class _ProfilePageState extends State<ProfilePage>
     );
   }
 
-  // ─── Name Card ────────────────────────────────────────────────────────────
+  // ─── Friend Code Card ─────────────────────────────────────────────────────
 
-  Widget _buildNameCard(ThemeProvider theme, ProfileService profile) {
+  Widget _buildFriendCodeCard(ThemeProvider theme) {
+    final auth = context.watch<AuthService>();
+    final social = context.watch<SocialProvider>();
+    final l10n = context.l10n;
+    final code = social.myFriendCode;
+    if (auth.isAnonymous || code.isEmpty) {
+      return const SizedBox.shrink();
+    }
     return _buildCard(
       theme,
       child: Row(
@@ -412,12 +457,69 @@ class _ProfilePageState extends State<ProfilePage>
             width: 42,
             height: 42,
             decoration: BoxDecoration(
-              color:
-                  AppColors.primaryRed.withAlpha(20),
+              color: AppColors.goldOpacity(0.18),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Icon(Icons.person, color: AppColors.primaryRed,
-                size: 20),
+            child: const Icon(Icons.qr_code_2_rounded,
+                color: AppColors.gold, size: 22),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.friendsMyCodeLabel,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: theme.secondaryTextColor,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                LtrProtectedText(
+                  code,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.1,
+                    color: theme.textColor,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: l10n.friendsMyCodeLabel,
+            icon: const Icon(Icons.copy_rounded, color: AppColors.gold),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: code));
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(l10n.friendsCodeCopied)),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Name Card ────────────────────────────────────────────────────────────
+
+  Widget _buildNameCard(ThemeProvider theme, ProfileService profile) {
+    final l10n = context.l10n;
+    return _buildCard(
+      theme,
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: AppColors.primaryRed.withAlpha(20),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child:
+                const Icon(Icons.person, color: AppColors.primaryRed, size: 20),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -430,9 +532,8 @@ class _ProfilePageState extends State<ProfilePage>
                         color: theme.textColor,
                         fontWeight: FontWeight.w600),
                     decoration: InputDecoration(
-                      hintText: 'Entrez votre pseudo',
-                      hintStyle:
-                          TextStyle(color: theme.secondaryTextColor),
+                      hintText: l10n.loginDisplayNameHint,
+                      hintStyle: TextStyle(color: theme.secondaryTextColor),
                       border: InputBorder.none,
                       isDense: true,
                       contentPadding: EdgeInsets.zero,
@@ -442,10 +543,9 @@ class _ProfilePageState extends State<ProfilePage>
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Pseudo',
+                      Text(l10n.loginDisplayNameHint,
                           style: TextStyle(
-                              fontSize: 11,
-                              color: theme.secondaryTextColor)),
+                              fontSize: 11, color: theme.secondaryTextColor)),
                       const SizedBox(height: 2),
                       Text(
                         profile.displayName,
@@ -465,8 +565,8 @@ class _ProfilePageState extends State<ProfilePage>
                     height: 22,
                     child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation(
-                            AppColors.primaryRed)),
+                        valueColor:
+                            AlwaysStoppedAnimation(AppColors.primaryRed)),
                   )
                 : Row(
                     mainAxisSize: MainAxisSize.min,
@@ -474,8 +574,7 @@ class _ProfilePageState extends State<ProfilePage>
                       IconButton(
                         icon: const Icon(Icons.close,
                             color: Colors.grey, size: 20),
-                        onPressed: () =>
-                            setState(() => _isEditingName = false),
+                        onPressed: () => setState(() => _isEditingName = false),
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
                       ),
@@ -496,15 +595,15 @@ class _ProfilePageState extends State<ProfilePage>
                 setState(() => _isEditingName = true);
               },
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 12, vertical: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
                   color: AppColors.primaryRed.withAlpha(18),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Text(
-                  'Modifier',
-                  style: TextStyle(
+                child: Text(
+                  l10n.commonEdit,
+                  style: const TextStyle(
                     color: AppColors.primaryRed,
                     fontWeight: FontWeight.w600,
                     fontSize: 13,
@@ -522,7 +621,8 @@ class _ProfilePageState extends State<ProfilePage>
   Widget _buildGenderCard(ThemeProvider theme, ProfileService profile) {
     final auth = context.watch<AuthService>();
     final audio = AudioService();
-    final selectedGender = auth.userId != null ? profile.gender : audio.voiceGender;
+    final selectedGender =
+        auth.userId != null ? profile.gender : audio.voiceGender;
     return _buildCard(
       theme,
       child: Column(
@@ -537,20 +637,18 @@ class _ProfilePageState extends State<ProfilePage>
                   color: AppColors.purpleSection.withAlpha(25),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child:
-                    Icon(Icons.record_voice_over,
-                        color: AppColors.purpleSection, size: 20),
+                child: Icon(Icons.record_voice_over,
+                    color: AppColors.purpleSection, size: 20),
               ),
               const SizedBox(width: 14),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Voix du jeu',
+                  Text(context.l10n.settingsSectionAudioVoice,
                       style: TextStyle(
-                          fontSize: 11,
-                          color: theme.secondaryTextColor)),
+                          fontSize: 11, color: theme.secondaryTextColor)),
                   const SizedBox(height: 2),
-                  Text('Voix Chkobba & El Haya',
+                  Text(context.l10n.settingsVoiceChkobbaHaya,
                       style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -565,7 +663,7 @@ class _ProfilePageState extends State<ProfilePage>
               Expanded(
                 child: _genderOption(
                   theme: theme,
-                  label: 'Masculin',
+                  label: context.l10n.settingsVoiceMale.replaceAll('♂ ', ''),
                   icon: '♂',
                   color: AppColors.blueSection,
                   selected: selectedGender == 'male',
@@ -584,7 +682,7 @@ class _ProfilePageState extends State<ProfilePage>
               Expanded(
                 child: _genderOption(
                   theme: theme,
-                  label: 'Féminin',
+                  label: context.l10n.settingsVoiceFemale.replaceAll('♀ ', ''),
                   icon: '♀',
                   color: AppColors.purpleSection,
                   selected: selectedGender == 'female',
@@ -638,8 +736,7 @@ class _ProfilePageState extends State<ProfilePage>
             Text(
               label,
               style: TextStyle(
-                fontWeight:
-                    selected ? FontWeight.bold : FontWeight.normal,
+                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                 color: selected ? color : theme.secondaryTextColor,
                 fontSize: 14,
               ),
@@ -667,11 +764,11 @@ class _ProfilePageState extends State<ProfilePage>
               )
             : const Icon(Icons.logout_rounded, color: Colors.white, size: 20),
         label: Text(
-          _isLoggingOut ? 'Déconnexion...' : 'Se déconnecter',
+          _isLoggingOut
+              ? context.l10n.commonLoading
+              : context.l10n.settingsLogoutButton,
           style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-              fontSize: 16),
+              color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
         ),
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.primaryRed,
@@ -691,8 +788,7 @@ class _ProfilePageState extends State<ProfilePage>
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color:
-            theme.isRedTheme ? AppColors.whiteOpacity(0.08) : Colors.white,
+        color: theme.isRedTheme ? AppColors.whiteOpacity(0.08) : Colors.white,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: theme.borderColor),
         boxShadow: theme.isRedTheme

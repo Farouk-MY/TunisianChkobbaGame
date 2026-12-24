@@ -20,10 +20,12 @@ void main() {
       }
 
       // Traditional Tunisian Chkobba excludes ranks 8, 9, and 10.
-      expect(deck.where((c) => c.rank == 8 || c.rank == 9 || c.rank == 10), isEmpty);
+      expect(deck.where((c) => c.rank == 8 || c.rank == 9 || c.rank == 10),
+          isEmpty);
     });
 
-    test('card values follow Chkobba mapping (Ace=1, 2-7=face, Q=8, J=9, K=10)', () {
+    test('card values follow Chkobba mapping (Ace=1, 2-7=face, Q=8, J=9, K=10)',
+        () {
       final expectedValues = <int, int>{
         1: GameConstants.aceValue,
         2: 2,
@@ -48,7 +50,9 @@ void main() {
       expect(GameConstants.kingValue, 10);
     });
 
-    test('special scoring flags identify 7 of Diamonds, sevens, sixes, and diamonds', () {
+    test(
+        'special scoring flags identify 7 of Diamonds, sevens, sixes, and diamonds',
+        () {
       final sevenDiamonds = Card.sevenOfDiamonds();
       final sevenHearts = Card.fromRankAndSuit(7, GameConstants.hearts);
       final sixClubs = Card.fromRankAndSuit(6, GameConstants.clubs);
@@ -75,12 +79,14 @@ void main() {
       expect(kingDiamonds.isNumberCard, isFalse);
     });
 
-    test('shuffle preserves all 40 unique cards without loss or duplication', () {
+    test('shuffle preserves all 40 unique cards without loss or duplication',
+        () {
       final original = Deck.createFullDeck();
       final shuffled = Deck.shuffle(original);
 
       expect(shuffled.length, GameConstants.totalCards);
-      expect(shuffled.map((c) => c.id).toSet(), original.map((c) => c.id).toSet());
+      expect(
+          shuffled.map((c) => c.id).toSet(), original.map((c) => c.id).toSet());
     });
 
     test('fromRankAndSuit rejects invalid ranks and suits', () {
@@ -97,7 +103,8 @@ void main() {
       );
     });
 
-    test('toMap and fromMap roundtrip preserves card identity and properties', () {
+    test('toMap and fromMap roundtrip preserves card identity and properties',
+        () {
       final card = Card.fromRankAndSuit(12, GameConstants.clubs);
       final restored = Card.fromMap(card.toMap());
 
@@ -108,7 +115,9 @@ void main() {
       expect(restored.value, card.value);
     });
 
-    test('target score policy restricts targets to [11, 21, 31] with default 21', () {
+    test(
+        'target score policy restricts targets to [11, 21, 31] with default 21',
+        () {
       expect(GameConstants.availableTargetScores, [11, 21, 31]);
       expect(GameConstants.defaultTargetScore, 21);
 

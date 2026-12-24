@@ -2,8 +2,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'core/localization/app_directionality.dart';
+import 'core/localization/app_localization_config.dart';
+import 'core/localization/locale_provider.dart';
 import 'core/theme/theme_provider.dart';
 import 'core/services/audio_service.dart';
+import 'core/services/app_settings_provider.dart';
+import 'core/services/push_notification_service.dart';
 import 'core/services/supabase_service.dart';
 import 'core/services/auth_service.dart';
 import 'core/services/profile_service.dart';
@@ -23,8 +28,17 @@ import 'features/ai/ai_engine/litert_model_runner.dart';
 import 'features/multiplayer/presentation/pages/lobby_page.dart';
 import 'features/multiplayer/presentation/pages/online_game_page.dart';
 import 'features/multiplayer/presentation/providers/online_game_provider.dart';
+import 'features/profile/data/services/statistics_service.dart';
 import 'features/profile/presentation/pages/profile_page.dart';
+import 'features/profile/presentation/pages/statistics_page.dart';
 import 'features/leaderboard/presentation/pages/leaderboard_page.dart';
+import 'features/reactions/data/quick_message_service.dart';
+import 'features/reactions/data/reaction_service.dart';
+import 'features/social/data/social_provider.dart';
+import 'features/social/presentation/pages/friends_page.dart';
+import 'features/social/presentation/pages/notifications_page.dart';
+import 'features/wallet/data/wallet_provider.dart';
+import 'features/wallet/presentation/pages/wallet_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -65,6 +79,21 @@ class ChkobaApp extends StatelessWidget {
           create: (_) => AuthService(),
         ),
 
+        // Persistent Account-Scoped Localization Provider (en / fr / aeb RTL)
+        ChangeNotifierProxyProvider<AuthService, LocaleProvider>(
+          create: (_) => LocaleProvider()..initialize(),
+          update: (_, auth, localeProvider) {
+            final lp = localeProvider ?? LocaleProvider();
+            Future.microtask(
+              () => lp.syncWithAccount(
+                userId: auth.userId,
+                isAnonymous: auth.isAnonymous,
+              ),
+            );
+            return lp;
+          },
+        ),
+
         // Profile Provider (caching layer over Supabase)
         ChangeNotifierProxyProvider<AuthService, ProfileService>(
           create: (_) => ProfileService(),
@@ -82,6 +111,79 @@ class ChkobaApp extends StatelessWidget {
               Future.microtask(p.clear);
             }
             return p;
+          },
+        ),
+
+        // Persistent Account-Scoped Gameplay & Reaction Settings Provider
+        ChangeNotifierProxyProvider<AuthService, AppSettingsProvider>(
+          create: (_) => AppSettingsProvider()..initialize(),
+          update: (_, auth, settingsProvider) {
+            final sp = settingsProvider ?? AppSettingsProvider();
+            Future.microtask(
+              () => sp.syncWithAccount(
+                userId: auth.userId,
+                isAnonymous: auth.isAnonymous,
+              ),
+            );
+            return sp;
+          },
+        ),
+
+        // Persistent Account-Scoped Career Statistics & Match History
+        ChangeNotifierProxyProvider<AuthService, StatisticsService>(
+          create: (_) => StatisticsService(),
+          update: (_, auth, statsService) {
+            final ss = statsService ?? StatisticsService();
+            Future.microtask(
+              () => ss.syncWithAccount(
+                userId: auth.userId,
+                isAnonymous: auth.isAnonymous,
+              ),
+            );
+            return ss;
+          },
+        ),
+
+        // Animated Mascot Reaction Coordinator
+        ChangeNotifierProvider(
+          create: (_) => ReactionService(),
+        ),
+
+        // Seat-Originated Quick Speech Bubble Coordinator
+        ChangeNotifierProvider(
+          create: (_) => QuickMessageService(),
+        ),
+
+        // Server-Backed Virtual Coin Wallet
+        ChangeNotifierProxyProvider<AuthService, WalletProvider>(
+          create: (_) => WalletProvider(),
+          update: (_, auth, walletProvider) {
+            final wp = walletProvider ?? WalletProvider();
+            Future.microtask(
+              () => wp.syncWithAccount(
+                userId: auth.userId,
+                isAnonymous: auth.isAnonymous,
+              ),
+            );
+            return wp;
+          },
+        ),
+
+        // Friends, Invitations & Realtime Notifications Provider
+        ChangeNotifierProxyProvider<AuthService, SocialProvider>(
+          create: (_) => SocialProvider(),
+          update: (_, auth, socialProvider) {
+            final sp = socialProvider ?? SocialProvider();
+            final authenticatedId =
+                (!auth.isAnonymous && auth.userId != null) ? auth.userId : null;
+            Future.microtask(() async {
+              await sp.syncWithAccount(userId: authenticatedId);
+              if (authenticatedId != null) {
+                await PushNotificationService()
+                    .syncDeviceTokenIfConfigured(authenticatedId);
+              }
+            });
+            return sp;
           },
         ),
 
@@ -121,12 +223,24 @@ class ChkobaApp extends StatelessWidget {
         ),
       ],
       child: _AppLifecycleBridge(
-        child: Consumer<ThemeProvider>(
-          builder: (context, themeProvider, child) {
+        child: Consumer2<ThemeProvider, LocaleProvider>(
+          builder: (context, themeProvider, localeProvider, child) {
             return MaterialApp(
-              title: 'Chkoba Tunisienne',
+              onGenerateTitle: (ctx) => ctx.l10n.appTitle,
               debugShowCheckedModeBanner: false,
+              locale: localeProvider.locale,
+              supportedLocales: AppLocalizationConfig.supportedLocales,
+              localizationsDelegates:
+                  AppLocalizationConfig.localizationsDelegates,
               theme: themeProvider.currentTheme,
+              builder: (context, appChild) {
+                return Directionality(
+                  textDirection: AppDirectionalityPolicy.textDirectionFor(
+                    localeProvider.locale,
+                  ),
+                  child: appChild ?? const SizedBox.shrink(),
+                );
+              },
               initialRoute: '/',
               routes: {
                 '/': (context) => const SplashPage(),
@@ -139,7 +253,11 @@ class ChkobaApp extends StatelessWidget {
                 '/lobby': (context) => const LobbyPage(),
                 '/online-game': (context) => const OnlineGamePage(),
                 '/profile': (context) => const ProfilePage(),
+                '/statistics': (context) => const StatisticsPage(),
                 '/leaderboard': (context) => const LeaderboardPage(),
+                '/wallet': (context) => const WalletPage(),
+                '/friends': (context) => const FriendsPage(),
+                '/notifications': (context) => const NotificationsPage(),
               },
             );
           },
@@ -182,4 +300,3 @@ class _AppLifecycleBridgeState extends State<_AppLifecycleBridge>
   @override
   Widget build(BuildContext context) => widget.child;
 }
-

@@ -26,13 +26,46 @@ class Team extends Equatable {
   int get totalCapturedCards => capturedCards.length;
 
   /// Get combined diamonds count
-  int get diamondsCount => capturedCards.where((c) => c.suit == 'diamonds').length;
+  int get diamondsCount =>
+      capturedCards.where((c) => c.suit == 'diamonds').length;
+
+  /// Get combined sevens count
+  int get sevenCount => capturedCards.where((c) => c.rank == 7).length;
+
+  /// Get combined sixes count (for Bermila tiebreak)
+  int get sixCount => capturedCards.where((c) => c.rank == 6).length;
+
+  /// List of player IDs belonging to this team
+  List<String> get playerIds => players.map((p) => p.id).toList();
 
   /// Check if team has 7 of diamonds
-  bool get hasSevenOfDiamonds => capturedCards.any((c) => c.rank == 7 && c.suit == 'diamonds');
+  bool get hasSevenOfDiamonds =>
+      capturedCards.any((c) => c.rank == 7 && c.suit == 'diamonds');
+
+  /// Synchronize team players, combined captured cards, and chkobbas from updated [allPlayers].
+  Team syncFromPlayers(List<Player> allPlayers) {
+    final syncedPlayers = [
+      for (final member in players)
+        allPlayers.firstWhere(
+          (p) => p.id == member.id,
+          orElse: () => member,
+        ),
+    ];
+    final combinedCaptured = <Card>[
+      for (final p in syncedPlayers) ...p.capturedCards,
+    ];
+    final combinedChkobbas =
+        syncedPlayers.fold<int>(0, (sum, p) => sum + p.chkobbas);
+    return copyWith(
+      players: syncedPlayers,
+      capturedCards: combinedCaptured,
+      chkobbas: combinedChkobbas,
+    );
+  }
 
   /// Get player 1
-  Player get player1 => players.isNotEmpty ? players[0] : throw Exception('No players in team');
+  Player get player1 =>
+      players.isNotEmpty ? players[0] : throw Exception('No players in team');
 
   /// Get player 2 (partner)
   Player? get player2 => players.length > 1 ? players[1] : null;
@@ -89,11 +122,13 @@ class Team extends Equatable {
     return copyWith(
       capturedCards: [],
       chkobbas: 0,
-      players: players.map((p) => p.copyWith(
-        hand: const [],
-        capturedCards: const [],
-        chkobbas: 0,
-      )).toList(),
+      players: players
+          .map((p) => p.copyWith(
+                hand: const [],
+                capturedCards: const [],
+                chkobbas: 0,
+              ))
+          .toList(),
     );
   }
 
@@ -134,6 +169,33 @@ class Team extends Equatable {
     );
   }
 
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'name': name,
+      'players': players.map((p) => p.toMap()).toList(),
+      'capturedCards': capturedCards.map((c) => c.toMap()).toList(),
+      'score': score,
+      'chkobbas': chkobbas,
+    };
+  }
+
+  factory Team.fromMap(Map<String, dynamic> map) {
+    return Team(
+      id: map['id'] as String,
+      name: map['name'] as String,
+      players: (map['players'] as List<dynamic>)
+          .map((p) => Player.fromMap(p as Map<String, dynamic>))
+          .toList(),
+      capturedCards: (map['capturedCards'] as List<dynamic>? ?? const [])
+          .map((c) => Card.fromMap(c as Map<String, dynamic>))
+          .toList(),
+      score: map['score'] as int? ?? 0,
+      chkobbas: map['chkobbas'] as int? ?? 0,
+    );
+  }
+
   @override
-  List<Object?> get props => [id, name, players, capturedCards, score, chkobbas];
+  List<Object?> get props =>
+      [id, name, players, capturedCards, score, chkobbas];
 }

@@ -3,10 +3,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'dart:io';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/constants/app_durations.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/services/audio_service.dart';
 import '../../../../core/services/supabase_service.dart';
@@ -35,14 +35,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
 
   Timer? _navTimer;
 
-  String _loadingText = AppStrings.shufflingCards;
   int _currentMessageIndex = 0;
-
-  final List<String> _loadingMessages = [
-    AppStrings.shufflingCards,
-    AppStrings.preparingGame,
-    AppStrings.welcomeMessage,
-  ];
 
   @override
   void initState() {
@@ -102,12 +95,10 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   void _onProgressChanged() {
     if (_progressController.value > 0.3 && _currentMessageIndex == 0) {
       setState(() {
-        _loadingText = _loadingMessages[1];
         _currentMessageIndex = 1;
       });
     } else if (_progressController.value > 0.7 && _currentMessageIndex == 1) {
       setState(() {
-        _loadingText = _loadingMessages[2];
         _currentMessageIndex = 2;
       });
     }
@@ -130,12 +121,15 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
         return;
       }
 
-      // 2. No session — check internet and go to login
+      // 2. No session — check internet (web-safe Supabase ping) and go to login
       bool hasInternet = false;
       try {
-        final result = await InternetAddress.lookup('google.com')
+        await SupabaseService.client
+            .from('economy_config')
+            .select('key')
+            .limit(1)
             .timeout(const Duration(seconds: 3));
-        hasInternet = result.isNotEmpty && result[0].rawAddress.isNotEmpty;
+        hasInternet = true;
       } catch (_) {
         hasInternet = false;
       }
@@ -197,7 +191,12 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildSparkle(ThemeProvider themeProvider, {double? top, double? bottom, double? left, double? right, required double size}) {
+  Widget _buildSparkle(ThemeProvider themeProvider,
+      {double? top,
+      double? bottom,
+      double? left,
+      double? right,
+      required double size}) {
     return Positioned(
       top: top,
       bottom: bottom,
@@ -272,24 +271,39 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
         alignment: Alignment.center,
         children: [
           _buildCard(themeProvider, isBack: true, offset: 0, rotation: -12),
-          _buildCard(themeProvider, symbol: AppStrings.diamondSymbol, color: AppColors.primaryRed, offset: 1, rotation: -4),
-          _buildCard(themeProvider, symbol: AppStrings.heartSymbol, color: AppColors.primaryRed, offset: 2, rotation: 4),
+          _buildCard(themeProvider,
+              symbol: AppStrings.diamondSymbol,
+              color: AppColors.primaryRed,
+              offset: 1,
+              rotation: -4),
+          _buildCard(themeProvider,
+              symbol: AppStrings.heartSymbol,
+              color: AppColors.primaryRed,
+              offset: 2,
+              rotation: 4),
         ],
       ),
     );
   }
 
-  Widget _buildCard(ThemeProvider themeProvider, {String? symbol, Color? color, bool isBack = false, required double offset, required double rotation}) {
+  Widget _buildCard(ThemeProvider themeProvider,
+      {String? symbol,
+      Color? color,
+      bool isBack = false,
+      required double offset,
+      required double rotation}) {
     return AnimatedBuilder(
       animation: _cardController,
       builder: (context, child) {
         return Transform.translate(
           offset: Offset(
-            rotation + 2 * math.sin(_cardController.value * 2 * math.pi + offset),
+            rotation +
+                2 * math.sin(_cardController.value * 2 * math.pi + offset),
             3 * math.sin(_cardController.value * 2 * math.pi + offset + 1),
           ),
           child: Transform.rotate(
-            angle: (rotation * 0.01) + 0.03 * math.sin(_cardController.value * 2 * math.pi + offset),
+            angle: (rotation * 0.01) +
+                0.03 * math.sin(_cardController.value * 2 * math.pi + offset),
             child: Container(
               width: 85,
               height: 130,
@@ -308,16 +322,18 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                   width: 1,
                 ),
               ),
-              child: isBack ? null : Center(
-                child: Text(
-                  symbol ?? '',
-                  style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                    color: color ?? AppColors.black,
-                  ),
-                ),
-              ),
+              child: isBack
+                  ? null
+                  : Center(
+                      child: Text(
+                        symbol ?? '',
+                        style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                          color: color ?? AppColors.black,
+                        ),
+                      ),
+                    ),
             ),
           ),
         );
@@ -329,6 +345,13 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     ThemeProvider themeProvider, {
     bool centered = false,
   }) {
+    final l10n = context.l10n;
+    final currentLoadingText = switch (_currentMessageIndex) {
+      0 => l10n.loadingShufflingCards,
+      1 => l10n.loadingPreparingTable,
+      _ => l10n.loadingWelcome,
+    };
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment:
@@ -341,7 +364,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                 : [AppColors.primaryRed, AppColors.gold],
           ).createShader(bounds),
           child: Text(
-            AppStrings.appName,
+            l10n.brandName,
             textAlign: centered ? TextAlign.center : TextAlign.start,
             style: TextStyle(
               fontSize: centered ? 46 : 56,
@@ -359,11 +382,9 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
             ),
           ),
         ),
-
         const SizedBox(height: 12),
-
         Text(
-          AppStrings.appSubtitle,
+          l10n.traditionalGameBadge,
           textAlign: centered ? TextAlign.center : TextAlign.start,
           style: TextStyle(
             fontSize: 16,
@@ -373,18 +394,14 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
             fontWeight: FontWeight.w500,
           ),
         ),
-
         SizedBox(height: centered ? 28 : 40),
-
         _buildProgressBar(themeProvider),
-
         const SizedBox(height: 16),
-
         AnimatedSwitcher(
           duration: AppDurations.quick,
           child: Text(
-            _loadingText,
-            key: ValueKey(_loadingText),
+            currentLoadingText,
+            key: ValueKey(currentLoadingText),
             textAlign: centered ? TextAlign.center : TextAlign.start,
             style: TextStyle(
               color: themeProvider.textColor,
@@ -411,7 +428,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
         animation: _progressController,
         builder: (context, child) {
           return Align(
-            alignment: Alignment.centerLeft,
+            alignment: AlignmentDirectional.centerStart,
             child: Container(
               width: 200 * _progressController.value,
               height: 6,

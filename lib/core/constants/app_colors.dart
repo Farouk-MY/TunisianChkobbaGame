@@ -50,7 +50,8 @@ class AppColors {
   static Color whiteOpacity(double opacity) => white.withOpacity(opacity);
   static Color blackOpacity(double opacity) => black.withOpacity(opacity);
   static Color goldOpacity(double opacity) => gold.withOpacity(opacity);
-  static Color primaryRedOpacity(double opacity) => primaryRed.withOpacity(opacity);
+  static Color primaryRedOpacity(double opacity) =>
+      primaryRed.withOpacity(opacity);
 
   // Gradients
   static const LinearGradient primaryGradient = LinearGradient(

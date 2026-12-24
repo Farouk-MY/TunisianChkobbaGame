@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:chkobba_tn/core/localization/app_localization_config.dart';
+import 'package:chkobba_tn/core/localization/locale_provider.dart';
 import 'package:chkobba_tn/core/services/audio_service.dart';
 import 'package:chkobba_tn/core/services/auth_service.dart';
 import 'package:chkobba_tn/core/services/profile_service.dart';
@@ -151,7 +153,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('AuthService Google Sign-In diagnostics & recovery', () {
-    test('successful Google token exchange updates user & profile and signOut clears both gateways', () async {
+    test(
+        'successful Google token exchange updates user & profile and signOut clears both gateways',
+        () async {
       final google = _FakeGoogleSignInGateway()
         ..onSignIn = () async => const GoogleSignInCredentials(
               idToken: 'header.payload.signature',
@@ -183,7 +187,9 @@ void main() {
       await supabase.dispose();
     });
 
-    test('user cancel resets loading state and maps cleanly without Play Services config error', () async {
+    test(
+        'user cancel resets loading state and maps cleanly without Play Services config error',
+        () async {
       final google = _FakeGoogleSignInGateway()..onSignIn = () async => null;
       final supabase = _FakeSupabaseAuthGateway();
       final auth = AuthService(
@@ -218,12 +224,13 @@ void main() {
       await supabase.dispose();
     });
 
-    test('maps Play Services ApiException 10 to developerConfig with actionable SHA-1 hint', () async {
+    test(
+        'maps Play Services ApiException 10 to developerConfig with actionable SHA-1 hint',
+        () async {
       final google = _FakeGoogleSignInGateway()
         ..onSignIn = () async => throw PlatformException(
               code: 'sign_in_failed',
-              message:
-                  'com.google.android.gms.common.api.ApiException: 10: ',
+              message: 'com.google.android.gms.common.api.ApiException: 10: ',
             );
       final supabase = _FakeSupabaseAuthGateway();
       final auth = AuthService(
@@ -237,7 +244,8 @@ void main() {
           isA<GoogleAuthException>()
               .having(
                   (e) => e.type, 'type', GoogleAuthFailureType.developerConfig)
-              .having((e) => e.diagnosticCode, 'diagnosticCode', 'ApiException: 10'),
+              .having((e) => e.diagnosticCode, 'diagnosticCode',
+                  'ApiException: 10'),
         ),
       );
       expect(auth.isGoogleSignInInProgress, isFalse);
@@ -246,7 +254,9 @@ void main() {
       await supabase.dispose();
     });
 
-    test('missing ID token, Supabase failure, and concurrent tap guard behave safely', () async {
+    test(
+        'missing ID token, Supabase failure, and concurrent tap guard behave safely',
+        () async {
       final google = _FakeGoogleSignInGateway()
         ..onSignIn = () async => const GoogleSignInCredentials(
               idToken: null,
@@ -262,8 +272,8 @@ void main() {
       await expectLater(
         auth.signInWithGoogle(),
         throwsA(
-          isA<GoogleAuthException>()
-              .having((e) => e.type, 'type', GoogleAuthFailureType.missingToken),
+          isA<GoogleAuthException>().having(
+              (e) => e.type, 'type', GoogleAuthFailureType.missingToken),
         ),
       );
 
@@ -272,8 +282,8 @@ void main() {
             idToken: 'valid-id-token',
             accessToken: 'valid-access',
           );
-      supabase.onGoogleExchange = (_, __) async =>
-          throw const AuthException('Invalid Google ID token');
+      supabase.onGoogleExchange =
+          (_, __) async => throw const AuthException('Invalid Google ID token');
 
       await expectLater(
         auth.signInWithGoogle(),
@@ -317,7 +327,9 @@ void main() {
   });
 
   group('ProfileService per-user cache isolation & stale refresh guard', () {
-    test('switching userIds isolates SharedPreferences cache and ignores stale Supabase fetches', () async {
+    test(
+        'switching userIds isolates SharedPreferences cache and ignores stale Supabase fetches',
+        () async {
       SharedPreferences.setMockInitialValues({});
       final guestFetchCompleter = Completer<Map<String, dynamic>?>();
 
@@ -390,15 +402,28 @@ void main() {
           updateProfile: (_, __) async {},
         );
         final theme = ThemeProvider();
+        final localeProvider = LocaleProvider(
+          fetchRemoteLocale: (_) async => null,
+          saveRemoteLocale: (_, __) async {},
+        );
 
         await tester.pumpWidget(
           MultiProvider(
             providers: [
               ChangeNotifierProvider<ThemeProvider>.value(value: theme),
               ChangeNotifierProvider<AuthService>.value(value: auth),
-              ChangeNotifierProvider<ProfileService>.value(value: profileService),
+              ChangeNotifierProvider<ProfileService>.value(
+                  value: profileService),
+              ChangeNotifierProvider<LocaleProvider>.value(
+                  value: localeProvider),
             ],
-            child: const MaterialApp(home: SettingsPage()),
+            child: const MaterialApp(
+              locale: Locale('fr'),
+              supportedLocales: AppLocalizationConfig.supportedLocales,
+              localizationsDelegates:
+                  AppLocalizationConfig.localizationsDelegates,
+              home: SettingsPage(),
+            ),
           ),
         );
         await tester.pump(const Duration(milliseconds: 200));

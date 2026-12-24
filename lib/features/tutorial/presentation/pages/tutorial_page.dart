@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'dart:math' as math;
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../../../core/theme/theme_provider.dart';
 
 /// Premium interactive tutorial — card-table aesthetic.
@@ -22,110 +23,73 @@ class _TutorialPageState extends State<TutorialPage>
   late AnimationController _sparkleController;
   late PageController _pageController;
 
-  static const _steps = <_TutorialStep>[
-    _TutorialStep(
-      icon: Icons.style,
-      emoji: '🃏',
-      title: 'Le Jeu de Cartes',
-      subtitle: 'Découvrez les bases',
-      description:
-          'Le Chkobba se joue avec un jeu de 40 cartes tunisien. Les cartes vont de 1 (As) à 7, plus Valet (8), Dame (9) et Roi (10).',
-      tips: [
-        'Chaque carte a une valeur numérique',
-        '4 familles : Épée, Bâton, Coupe, Denier',
-        'Le 7 de Denier est la carte la plus précieuse',
-      ],
-      accentColor: Color(0xFFDBA936),
-    ),
-    _TutorialStep(
-      icon: Icons.handshake,
-      emoji: '🤝',
-      title: 'Distribution',
-      subtitle: 'Comment commence la partie',
-      description:
-          'Au début, 4 cartes sont posées sur la table et chaque joueur reçoit 3 cartes en main. Quand les mains sont vides, on redistribue 3 cartes.',
-      tips: [
-        '4 cartes sur la table au départ',
-        '3 cartes en main par joueur',
-        'Redistribution quand les mains sont vides',
-      ],
-      accentColor: Color(0xFF4ECDC4),
-    ),
-    _TutorialStep(
-      icon: Icons.touch_app,
-      emoji: '👆',
-      title: 'Jouer une Carte',
-      subtitle: 'Capturer ou déposer',
-      description:
-          'À votre tour, glissez une carte de votre main vers la table. Si elle correspond à une carte (même valeur) ou à une somme de cartes, vous les capturez toutes !',
-      tips: [
-        'Glissez votre carte vers la table',
-        'Capturez une carte de même valeur',
-        'Ou capturez une combinaison qui fait la somme',
-        'Sinon, la carte est déposée sur la table',
-      ],
-      accentColor: Color(0xFF6C5CE7),
-    ),
-    _TutorialStep(
-      icon: Icons.auto_awesome,
-      emoji: '⭐',
-      title: 'CHKOBBA !',
-      subtitle: 'Le coup ultime',
-      description:
-          'Quand vous capturez TOUTES les cartes de la table en un seul coup, c\'est une CHKOBBA ! Vous gagnez 1 point bonus. C\'est le coup le plus excitant du jeu !',
-      tips: [
-        'Videz la table = CHKOBBA (+1 point)',
-        'Impossible sur le dernier tour de la manche',
-        'Cri de joie traditionnel !',
-      ],
-      accentColor: Color(0xFFFFD700),
-    ),
-    _TutorialStep(
-      icon: Icons.calculate,
-      emoji: '📊',
-      title: 'Calcul des Points',
-      subtitle: 'Fin de manche',
-      description:
-          'À la fin de chaque manche (quand le paquet est vide), on compte les points. Le dernier joueur à capturer récupère les cartes restantes sur la table.',
-      tips: [
-        'Plus de cartes capturées → +1 point',
-        'Plus de Deniers capturés → +1 point',
-        '7 de Denier (Bermila) → +1 point',
-        'Chaque Chkobba → +1 point',
-      ],
-      accentColor: Color(0xFFE17055),
-    ),
-    _TutorialStep(
-      icon: Icons.emoji_events,
-      emoji: '🏆',
-      title: 'Gagner la Partie',
-      subtitle: 'Victoire !',
-      description:
-          'La partie se joue en plusieurs manches. Le premier joueur à atteindre le score cible (11, 21 ou 31 points) remporte la victoire !',
-      tips: [
-        'Score cible configurable : 11, 21 ou 31',
-        'Le meneur doit avoir au moins 1 point d\'avance',
-        'Stratégie : visez le 7 de Denier et les Chkobbas',
-      ],
-      accentColor: Color(0xFF00B894),
-    ),
-    _TutorialStep(
-      icon: Icons.lightbulb,
-      emoji: '💡',
-      title: 'Astuces Pro',
-      subtitle: 'Devenez un expert',
-      description:
-          'Maîtrisez ces techniques pour dominer vos adversaires et grimper dans les niveaux !',
-      tips: [
-        'Comptez les cartes jouées',
-        'Protégez votre 7 de Denier',
-        'Évitez de laisser des Chkobbas à l\'adversaire',
-        'Capturez les Deniers en priorité',
-        'Jouez stratégiquement en fin de manche',
-      ],
-      accentColor: Color(0xFFFDCB6E),
-    ),
-  ];
+  List<_TutorialStep> _buildSteps(BuildContext context) {
+    final l10n = context.l10n;
+    return [
+      _TutorialStep(
+        icon: Icons.style,
+        emoji: '🃏',
+        title: l10n.rulesDeckTitle,
+        subtitle: l10n.homeRulesSubtitle,
+        description: l10n.rulesDeckBody,
+        tips: l10n.rulesDeckBody
+            .split('\n')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList(),
+        accentColor: const Color(0xFFDBA936),
+      ),
+      _TutorialStep(
+        icon: Icons.touch_app,
+        emoji: '👆',
+        title: l10n.rulesPlayTitle,
+        subtitle: l10n.homeTutorialSubtitle,
+        description: l10n.rulesPlayBody,
+        tips: l10n.rulesPlayBody
+            .split('\n')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList(),
+        accentColor: const Color(0xFF6C5CE7),
+      ),
+      _TutorialStep(
+        icon: Icons.auto_awesome,
+        emoji: '⭐',
+        title: l10n.rulesChkobbaTitle,
+        subtitle: l10n.termChkobba,
+        description: l10n.rulesChkobbaBody,
+        tips: [
+          l10n.rulesChkobbaBody,
+        ],
+        accentColor: const Color(0xFFFFD700),
+      ),
+      _TutorialStep(
+        icon: Icons.calculate,
+        emoji: '📊',
+        title: l10n.rulesScoringTitle,
+        subtitle: l10n.termScore,
+        description: l10n.rulesScoringBody,
+        tips: l10n.rulesScoringBody
+            .split('\n')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList(),
+        accentColor: const Color(0xFFE17055),
+      ),
+      _TutorialStep(
+        icon: Icons.emoji_events,
+        emoji: '🏆',
+        title: l10n.rulesVictoryTitle,
+        subtitle: l10n.termVictory,
+        description: l10n.rulesVictoryBody,
+        tips: [
+          l10n.rulesGoalBody,
+          l10n.rulesVictoryBody,
+        ],
+        accentColor: const Color(0xFF00B894),
+      ),
+    ];
+  }
 
   @override
   void initState() {
@@ -154,8 +118,8 @@ class _TutorialPageState extends State<TutorialPage>
     super.dispose();
   }
 
-  void _goToStep(int step) {
-    if (step < 0 || step >= _steps.length) return;
+  void _goToStep(int step, int totalSteps) {
+    if (step < 0 || step >= totalSteps) return;
     _slideController.reset();
     _slideController.forward();
     _pageController.animateToPage(
@@ -168,6 +132,7 @@ class _TutorialPageState extends State<TutorialPage>
 
   @override
   Widget build(BuildContext context) {
+    final steps = _buildSteps(context);
     return Consumer<ThemeProvider>(
       builder: (context, themeProvider, child) {
         return Scaffold(
@@ -183,20 +148,21 @@ class _TutorialPageState extends State<TutorialPage>
                   _buildBackground(themeProvider),
                   Column(
                     children: [
-                      _buildHeader(context, themeProvider),
-                      _buildProgressBar(themeProvider),
+                      _buildHeader(context, themeProvider, steps.length),
+                      _buildProgressBar(themeProvider, steps.length),
                       Expanded(
                         child: PageView.builder(
                           controller: _pageController,
-                          onPageChanged: (i) => setState(() => _currentStep = i),
-                          itemCount: _steps.length,
+                          onPageChanged: (i) =>
+                              setState(() => _currentStep = i),
+                          itemCount: steps.length,
                           itemBuilder: (context, index) {
                             return _buildStepContent(
-                                _steps[index], index, themeProvider);
+                                steps[index], index, themeProvider);
                           },
                         ),
                       ),
-                      _buildNavigationBar(themeProvider),
+                      _buildNavigationBar(themeProvider, steps.length),
                     ],
                   ),
                 ],
@@ -253,7 +219,8 @@ class _TutorialPageState extends State<TutorialPage>
     );
   }
 
-  Widget _buildHeader(BuildContext context, ThemeProvider themeProvider) {
+  Widget _buildHeader(
+      BuildContext context, ThemeProvider themeProvider, int totalSteps) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       child: Row(
@@ -273,7 +240,7 @@ class _TutorialPageState extends State<TutorialPage>
           ),
           const SizedBox(width: 12),
           Text(
-            'Tutoriel',
+            context.l10n.homeTutorialTitle,
             style: TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.bold,
@@ -295,7 +262,7 @@ class _TutorialPageState extends State<TutorialPage>
               ),
             ),
             child: Text(
-              '${_currentStep + 1} / ${_steps.length}',
+              '${_currentStep + 1} / $totalSteps',
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
@@ -308,12 +275,12 @@ class _TutorialPageState extends State<TutorialPage>
     );
   }
 
-  Widget _buildProgressBar(ThemeProvider themeProvider) {
+  Widget _buildProgressBar(ThemeProvider themeProvider, int totalSteps) {
     final isRed = themeProvider.isRedTheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Row(
-        children: List.generate(_steps.length, (i) {
+        children: List.generate(totalSteps, (i) {
           final isActive = i <= _currentStep;
           final isCurrent = i == _currentStep;
           return Expanded(
@@ -338,7 +305,6 @@ class _TutorialPageState extends State<TutorialPage>
 
   Widget _buildStepContent(
       _TutorialStep step, int index, ThemeProvider themeProvider) {
-
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
       child: Row(
@@ -364,7 +330,7 @@ class _TutorialPageState extends State<TutorialPage>
                         size: 16, color: step.accentColor),
                     const SizedBox(width: 6),
                     Text(
-                      'POINTS CLÉS',
+                      context.l10n.tutorialStepLabel,
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
@@ -380,8 +346,8 @@ class _TutorialPageState extends State<TutorialPage>
                 ...step.tips.asMap().entries.map((entry) {
                   final idx = entry.key;
                   final tip = entry.value;
-                  return _buildTipItem(tip, idx, step.accentColor,
-                      themeProvider);
+                  return _buildTipItem(
+                      tip, idx, step.accentColor, themeProvider);
                 }),
               ],
             ),
@@ -391,8 +357,7 @@ class _TutorialPageState extends State<TutorialPage>
     );
   }
 
-  Widget _buildHeroCard(
-      _TutorialStep step, ThemeProvider themeProvider) {
+  Widget _buildHeroCard(_TutorialStep step, ThemeProvider themeProvider) {
     final isRed = themeProvider.isRedTheme;
 
     return AnimatedBuilder(
@@ -474,8 +439,8 @@ class _TutorialPageState extends State<TutorialPage>
 
                 // Subtitle chip
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 3),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                   decoration: BoxDecoration(
                     color: step.accentColor.withAlpha(30),
                     borderRadius: BorderRadius.circular(10),
@@ -498,9 +463,8 @@ class _TutorialPageState extends State<TutorialPage>
                   style: TextStyle(
                     fontSize: 13,
                     height: 1.5,
-                    color: isRed
-                        ? Colors.white.withAlpha(180)
-                        : AppColors.grey700,
+                    color:
+                        isRed ? Colors.white.withAlpha(180) : AppColors.grey700,
                   ),
                 ),
               ],
@@ -511,8 +475,8 @@ class _TutorialPageState extends State<TutorialPage>
     );
   }
 
-  Widget _buildTipItem(String tip, int index, Color accent,
-      ThemeProvider themeProvider) {
+  Widget _buildTipItem(
+      String tip, int index, Color accent, ThemeProvider themeProvider) {
     final isRed = themeProvider.isRedTheme;
 
     return Padding(
@@ -520,14 +484,10 @@ class _TutorialPageState extends State<TutorialPage>
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: isRed
-              ? AppColors.whiteOpacity(0.06)
-              : Colors.white,
+          color: isRed ? AppColors.whiteOpacity(0.06) : Colors.white,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: isRed
-                ? AppColors.whiteOpacity(0.08)
-                : AppColors.grey200,
+            color: isRed ? AppColors.whiteOpacity(0.08) : AppColors.grey200,
           ),
           boxShadow: isRed
               ? null
@@ -576,10 +536,11 @@ class _TutorialPageState extends State<TutorialPage>
     );
   }
 
-  Widget _buildNavigationBar(ThemeProvider themeProvider) {
+  Widget _buildNavigationBar(ThemeProvider themeProvider, int totalSteps) {
+    final l10n = context.l10n;
     final isRed = themeProvider.isRedTheme;
     final isFirst = _currentStep == 0;
-    final isLast = _currentStep == _steps.length - 1;
+    final isLast = _currentStep == totalSteps - 1;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
@@ -589,8 +550,8 @@ class _TutorialPageState extends State<TutorialPage>
           if (!isFirst)
             _buildNavButton(
               Icons.arrow_back_ios_rounded,
-              'Précédent',
-              () => _goToStep(_currentStep - 1),
+              l10n.tutorialPrev,
+              () => _goToStep(_currentStep - 1, totalSteps),
               themeProvider,
               isPrimary: false,
             )
@@ -602,7 +563,7 @@ class _TutorialPageState extends State<TutorialPage>
           // Step dots
           Row(
             mainAxisSize: MainAxisSize.min,
-            children: List.generate(_steps.length, (i) {
+            children: List.generate(totalSteps, (i) {
               return Container(
                 width: i == _currentStep ? 16 : 6,
                 height: 6,
@@ -624,10 +585,10 @@ class _TutorialPageState extends State<TutorialPage>
           // Next / Finish
           _buildNavButton(
             isLast ? Icons.check_rounded : Icons.arrow_forward_ios_rounded,
-            isLast ? 'Terminer' : 'Suivant',
+            isLast ? l10n.tutorialFinish : l10n.tutorialNext,
             isLast
                 ? () => Navigator.pop(context)
-                : () => _goToStep(_currentStep + 1),
+                : () => _goToStep(_currentStep + 1, totalSteps),
             themeProvider,
             isPrimary: true,
           ),
@@ -670,8 +631,7 @@ class _TutorialPageState extends State<TutorialPage>
           mainAxisSize: MainAxisSize.min,
           children: [
             if (!isPrimary) ...[
-              Icon(icon, size: 14,
-                  color: themeProvider.secondaryTextColor),
+              Icon(icon, size: 14, color: themeProvider.secondaryTextColor),
               const SizedBox(width: 6),
             ],
             Text(

@@ -5,9 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/constants/game_constants.dart';
+import '../../../../core/localization/app_directionality.dart';
+import '../../../../core/localization/app_localization_config.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/services/audio_service.dart';
-import '../../../../core/services/auth_service.dart';
+import '../../../wallet/data/wallet_provider.dart';
 import '../../data/services/matchmaking_service.dart';
 import '../providers/online_game_provider.dart';
 
@@ -19,8 +22,7 @@ class LobbyPage extends StatefulWidget {
   State<LobbyPage> createState() => _LobbyPageState();
 }
 
-class _LobbyPageState extends State<LobbyPage>
-    with TickerProviderStateMixin {
+class _LobbyPageState extends State<LobbyPage> with TickerProviderStateMixin {
   late AnimationController _pulseController;
   late AnimationController _slideController;
   final AudioService _audioService = AudioService();
@@ -31,8 +33,12 @@ class _LobbyPageState extends State<LobbyPage>
   bool _isLoading = false;
   String? _errorMessage;
   int _targetScore = 21;
+  String _matchMode = '1v1';
+  int _stakeCoins = 0;
   MatchData? _createdMatch;
   StreamSubscription<MatchData>? _matchSub;
+
+  static const List<int> _stakeOptions = [0, 10, 25, 50, 100];
 
   @override
   void initState() {
@@ -60,65 +66,119 @@ class _LobbyPageState extends State<LobbyPage>
   // ─── Actions ─────────────────────────────────────────────────────────────
 
   Future<void> _quickMatch() async {
-    setState(() { _isLoading = true; _errorMessage = null; });
+    final wallet = context.read<WalletProvider>();
+    if (_stakeCoins > wallet.summary.availableCoins) {
+      setState(() => _errorMessage = context.l10n.walletVirtualOnlyNotice);
+      return;
+    }
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
     try {
       final match = await MatchmakingService.instance.quickMatch(
         targetScore: _targetScore,
+        mode: _matchMode,
+        stakeCoins: _stakeCoins,
       );
 
       if (!mounted) return;
+      unawaited(wallet.refresh());
 
-      if (match.isPlaying && match.guestId != null) {
-        // Joined an existing match — go to waiting room then game
+      if (match.isPlaying) {
         _navigateToWaitingRoom(match, isHost: false);
       } else {
-        // Created a new match — wait for opponent
         _createdMatch = match;
-        setState(() { _mode = _LobbyMode.waitingForOpponent; _isLoading = false; });
+        setState(() {
+          _mode = _LobbyMode.waitingForOpponent;
+          _isLoading = false;
+        });
         _listenForGuestJoin(match.id);
       }
     } catch (e) {
-      if (mounted) setState(() { _errorMessage = e.toString(); _isLoading = false; });
+      if (mounted)
+        setState(() {
+          _errorMessage = _parseError(e.toString());
+          _isLoading = false;
+        });
     }
   }
 
   Future<void> _createMatch() async {
-    setState(() { _isLoading = true; _errorMessage = null; });
+    final wallet = context.read<WalletProvider>();
+    if (_stakeCoins > wallet.summary.availableCoins) {
+      setState(() => _errorMessage = context.l10n.walletVirtualOnlyNotice);
+      return;
+    }
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
     try {
       final match = await MatchmakingService.instance.createMatch(
         targetScore: _targetScore,
+        mode: _matchMode,
+        stakeCoins: _stakeCoins,
       );
 
       if (!mounted) return;
+      unawaited(wallet.refresh());
       _createdMatch = match;
-      setState(() { _mode = _LobbyMode.waitingForOpponent; _isLoading = false; });
+      setState(() {
+        _mode = _LobbyMode.waitingForOpponent;
+        _isLoading = false;
+      });
       _listenForGuestJoin(match.id);
     } catch (e) {
-      if (mounted) setState(() { _errorMessage = e.toString(); _isLoading = false; });
+      if (mounted)
+        setState(() {
+          _errorMessage = _parseError(e.toString());
+          _isLoading = false;
+        });
     }
   }
 
   Future<void> _joinByCode() async {
     final code = _codeController.text.trim();
     if (code.length != 6) {
-      setState(() { _errorMessage = 'Le code doit faire 6 caractères'; });
+      setState(() {
+        _errorMessage = context.l10n.gameEnterCodeHint;
+      });
       return;
     }
 
-    setState(() { _isLoading = true; _errorMessage = null; });
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
     try {
       final match = await MatchmakingService.instance.joinByCode(code);
       if (!mounted) return;
-      _navigateToWaitingRoom(match, isHost: false);
+      unawaited(context.read<WalletProvider>().refresh());
+      if (match.isPlaying) {
+        _navigateToWaitingRoom(match, isHost: false);
+      } else {
+        _createdMatch = match;
+        setState(() {
+          _mode = _LobbyMode.waitingForOpponent;
+          _isLoading = false;
+        });
+        _listenForGuestJoin(match.id);
+      }
     } catch (e) {
-      if (mounted) setState(() { _errorMessage = _parseError(e.toString()); _isLoading = false; });
+      if (mounted)
+        setState(() {
+          _errorMessage = _parseError(e.toString());
+          _isLoading = false;
+        });
     }
   }
 
   void _listenForGuestJoin(String matchId) {
     _matchSub?.cancel();
-    _matchSub = MatchmakingService.instance.listenToMatch(matchId).listen((updated) {
-      if (updated.isPlaying && updated.guestId != null) {
+    _matchSub =
+        MatchmakingService.instance.listenToMatch(matchId).listen((updated) {
+      if (updated.isPlaying) {
         _matchSub?.cancel();
         MatchmakingService.instance.stopListening();
         if (mounted) _navigateToWaitingRoom(updated, isHost: true);
@@ -133,7 +193,10 @@ class _LobbyPageState extends State<LobbyPage>
       await MatchmakingService.instance.cancelMatch(_createdMatch!.id);
       _createdMatch = null;
     }
-    if (mounted) setState(() { _mode = _LobbyMode.menu; });
+    if (mounted)
+      setState(() {
+        _mode = _LobbyMode.menu;
+      });
   }
 
   void _navigateToWaitingRoom(MatchData match, {required bool isHost}) {
@@ -152,10 +215,9 @@ class _LobbyPageState extends State<LobbyPage>
   }
 
   String _parseError(String error) {
-    if (error.contains('not found')) return 'Partie introuvable ou déjà commencée';
-    if (error.contains('own match')) return 'Vous ne pouvez pas rejoindre votre propre partie';
-    if (error.contains('Not authenticated')) return 'Connectez-vous d\'abord';
-    return 'Erreur: $error';
+    final l10n = context.l10n;
+    final clean = error.split(']').last.trim();
+    return l10n.commonErrorMessage(clean);
   }
 
   // ─── Build ───────────────────────────────────────────────────────────────
@@ -170,7 +232,8 @@ class _LobbyPageState extends State<LobbyPage>
     final accent = isRed ? AppColors.primaryRed : Colors.blue.shade700;
     final gold = AppColors.gold;
     final txt = isRed ? Colors.white : Colors.grey.shade900;
-    final surface = isRed ? Colors.white.withAlpha(12) : Colors.white.withAlpha(220);
+    final surface =
+        isRed ? Colors.white.withAlpha(12) : Colors.white.withAlpha(220);
     final subtleGold = gold.withAlpha(30);
 
     return Scaffold(
@@ -184,8 +247,16 @@ class _LobbyPageState extends State<LobbyPage>
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: isRed
-                    ? [const Color(0xFF1A0A14), const Color(0xFF0A0608), const Color(0xFF140A10)]
-                    : [Colors.grey.shade100, Colors.white, Colors.grey.shade100],
+                    ? [
+                        const Color(0xFF1A0A14),
+                        const Color(0xFF0A0608),
+                        const Color(0xFF140A10)
+                      ]
+                    : [
+                        Colors.grey.shade100,
+                        Colors.white,
+                        Colors.grey.shade100
+                      ],
               ),
             ),
           ),
@@ -195,7 +266,8 @@ class _LobbyPageState extends State<LobbyPage>
               children: [
                 // Header
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                   child: Row(
                     children: [
                       GestureDetector(
@@ -214,19 +286,53 @@ class _LobbyPageState extends State<LobbyPage>
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: accent.withAlpha(30)),
                           ),
-                          child: Icon(Icons.arrow_back_rounded, color: txt, size: 20),
+                          child: Icon(Icons.arrow_back_rounded,
+                              color: txt, size: 20),
                         ),
                       ),
                       const SizedBox(width: 16),
-                      ShaderMask(
-                        shaderCallback: (bounds) => AppColors.goldGradient.createShader(bounds),
-                        child: const Text(
-                          'MULTIJOUEUR EN LIGNE',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                            letterSpacing: 2,
+                      Expanded(
+                        child: ShaderMask(
+                          shaderCallback: (bounds) =>
+                              AppColors.goldGradient.createShader(bounds),
+                          child: Text(
+                            context.l10n.homeMultiplayerTitle.toUpperCase(),
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white,
+                              letterSpacing: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Consumer<WalletProvider>(
+                        builder: (context, wallet, _) => InkWell(
+                          onTap: () => Navigator.pushNamed(context, '/wallet'),
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: gold.withAlpha(24),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: gold.withAlpha(90)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.monetization_on_rounded,
+                                    color: gold, size: 16),
+                                const SizedBox(width: 4),
+                                LtrProtectedText(
+                                  '${wallet.summary.availableCoins}',
+                                  style: TextStyle(
+                                      color: txt,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -238,7 +344,8 @@ class _LobbyPageState extends State<LobbyPage>
                 Expanded(
                   child: _mode == _LobbyMode.waitingForOpponent
                       ? _buildWaitingView(gold, txt, surface, subtleGold, isRed)
-                      : _buildMenuView(gold, txt, surface, subtleGold, accent, isRed, size),
+                      : _buildMenuView(
+                          gold, txt, surface, subtleGold, accent, isRed, size),
                 ),
               ],
             ),
@@ -251,8 +358,13 @@ class _LobbyPageState extends State<LobbyPage>
   // ─── Main Menu View ──────────────────────────────────────────────────────
 
   Widget _buildMenuView(
-    Color gold, Color txt, Color surface, Color subtleGold,
-    Color accent, bool isRed, Size size,
+    Color gold,
+    Color txt,
+    Color surface,
+    Color subtleGold,
+    Color accent,
+    bool isRed,
+    Size size,
   ) {
     return Center(
       child: SingleChildScrollView(
@@ -272,82 +384,181 @@ class _LobbyPageState extends State<LobbyPage>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.error_outline, color: Colors.red, size: 18),
+                    const Icon(Icons.error_outline,
+                        color: Colors.red, size: 18),
                     const SizedBox(width: 8),
-                    Flexible(child: Text(_errorMessage!, style: const TextStyle(color: Colors.red, fontSize: 12))),
+                    Flexible(
+                        child: Text(_errorMessage!,
+                            style: const TextStyle(
+                                color: Colors.red, fontSize: 12))),
                   ],
                 ),
               ),
               const SizedBox(height: 16),
             ],
 
-            // Target score selector
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            // Mode + Target score selector
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 10,
               children: [
-                Text('Score cible:', style: TextStyle(color: txt.withAlpha(140), fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(width: 12),
-                for (final score in [11, 16, 21])
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: GestureDetector(
-                      onTap: () => setState(() => _targetScore = score),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: _targetScore == score ? gold.withAlpha(40) : surface,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: _targetScore == score ? gold : subtleGold,
-                            width: _targetScore == score ? 2 : 1,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${context.l10n.setupModeLabel}:',
+                        style: TextStyle(
+                            color: txt.withAlpha(140),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 8),
+                    for (final m in ['1v1', '2v2'])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: ChoiceChip(
+                          label: Text(m == '1v1'
+                              ? context.l10n.setupMode1v1
+                              : context.l10n.setupMode2v2),
+                          selected: _matchMode == m,
+                          selectedColor: gold,
+                          labelStyle: TextStyle(
+                            color: _matchMode == m
+                                ? AppColors.darkRed
+                                : txt.withAlpha(170),
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11.5,
                           ),
+                          onSelected: (_) => setState(() => _matchMode = m),
                         ),
-                        child: Text(
-                          '$score',
-                          style: TextStyle(
-                            color: _targetScore == score ? gold : txt.withAlpha(120),
-                            fontWeight: FontWeight.w800,
-                            fontSize: 14,
+                      ),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${context.l10n.termTargetScore}:',
+                        style: TextStyle(
+                            color: txt.withAlpha(140),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 8),
+                    for (final score in GameConstants.availableTargetScores)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: GestureDetector(
+                          onTap: () => setState(() => _targetScore = score),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: _targetScore == score
+                                  ? gold.withAlpha(40)
+                                  : surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color:
+                                    _targetScore == score ? gold : subtleGold,
+                                width: _targetScore == score ? 2 : 1,
+                              ),
+                            ),
+                            child: Text(
+                              '$score',
+                              style: TextStyle(
+                                color: _targetScore == score
+                                    ? gold
+                                    : txt.withAlpha(120),
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
+                  ],
+                ),
               ],
             ),
 
-            const SizedBox(height: 28),
+            const SizedBox(height: 12),
+
+            // Virtual coin stake selector
+            Consumer<WalletProvider>(
+              builder: (context, wallet, _) {
+                final available = wallet.summary.availableCoins;
+                return Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    Text(
+                      '${context.l10n.termStake}:',
+                      style: TextStyle(
+                        color: txt.withAlpha(140),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    for (final stake in _stakeOptions)
+                      ChoiceChip(
+                        label: Text(
+                          stake == 0
+                              ? context.l10n.stakeFree
+                              : context.l10n.stakeCoinsLabel(stake),
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        selected: _stakeCoins == stake,
+                        selectedColor: gold,
+                        onSelected: stake > available
+                            ? null
+                            : (_) => setState(() => _stakeCoins = stake),
+                      ),
+                  ],
+                );
+              },
+            ),
+
+            const SizedBox(height: 22),
 
             // Three mode buttons
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 14,
+              runSpacing: 12,
               children: [
                 _buildModeCard(
                   icon: Icons.flash_on_rounded,
-                  title: 'MATCH RAPIDE',
-                  subtitle: 'Trouver un adversaire',
-                  gold: gold, txt: txt, surface: surface,
+                  title: context.l10n.gameQuickMatch,
+                  subtitle: _matchMode.toUpperCase(),
+                  gold: gold,
+                  txt: txt,
+                  surface: surface,
                   isRed: isRed,
                   onTap: _isLoading ? null : _quickMatch,
                 ),
-                const SizedBox(width: 16),
                 _buildModeCard(
                   icon: Icons.add_circle_rounded,
-                  title: 'CRÉER',
-                  subtitle: 'Générer un code',
-                  gold: gold, txt: txt, surface: surface,
+                  title: context.l10n.gameCreateRoom,
+                  subtitle: context.l10n.gameEnterCodeHint,
+                  gold: gold,
+                  txt: txt,
+                  surface: surface,
                   isRed: isRed,
                   onTap: _isLoading ? null : _createMatch,
                 ),
-                const SizedBox(width: 16),
                 _buildModeCard(
                   icon: Icons.login_rounded,
-                  title: 'REJOINDRE',
-                  subtitle: 'Entrer un code',
-                  gold: gold, txt: txt, surface: surface,
+                  title: context.l10n.gameJoinRoom,
+                  subtitle: context.l10n.gameEnterCodeHint,
+                  gold: gold,
+                  txt: txt,
+                  surface: surface,
                   isRed: isRed,
-                  onTap: _isLoading ? null : () => setState(() => _mode = _LobbyMode.joinByCode),
+                  onTap: _isLoading
+                      ? null
+                      : () => setState(() => _mode = _LobbyMode.joinByCode),
                 ),
               ],
             ),
@@ -362,12 +573,18 @@ class _LobbyPageState extends State<LobbyPage>
                   color: surface,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: subtleGold),
-                  boxShadow: [BoxShadow(color: gold.withAlpha(15), blurRadius: 20)],
+                  boxShadow: [
+                    BoxShadow(color: gold.withAlpha(15), blurRadius: 20)
+                  ],
                 ),
                 child: Column(
                   children: [
-                    Text('Entrez le code à 6 caractères',
-                      style: TextStyle(color: txt.withAlpha(160), fontSize: 12, fontWeight: FontWeight.w600),
+                    Text(
+                      context.l10n.gameEnterCodeHint,
+                      style: TextStyle(
+                          color: txt.withAlpha(160),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 12),
                     TextField(
@@ -384,9 +601,12 @@ class _LobbyPageState extends State<LobbyPage>
                       decoration: InputDecoration(
                         counterText: '',
                         hintText: '------',
-                        hintStyle: TextStyle(color: txt.withAlpha(40), letterSpacing: 8),
+                        hintStyle: TextStyle(
+                            color: txt.withAlpha(40), letterSpacing: 8),
                         filled: true,
-                        fillColor: isRed ? Colors.white.withAlpha(8) : Colors.grey.shade100,
+                        fillColor: isRed
+                            ? Colors.white.withAlpha(8)
+                            : Colors.grey.shade100,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(14),
                           borderSide: BorderSide(color: subtleGold),
@@ -406,15 +626,24 @@ class _LobbyPageState extends State<LobbyPage>
                       children: [
                         Expanded(
                           child: GestureDetector(
-                            onTap: () => setState(() { _mode = _LobbyMode.menu; _codeController.clear(); }),
+                            onTap: () => setState(() {
+                              _mode = _LobbyMode.menu;
+                              _codeController.clear();
+                            }),
                             child: Container(
                               padding: const EdgeInsets.symmetric(vertical: 12),
                               decoration: BoxDecoration(
                                 color: Colors.red.withAlpha(20),
                                 borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: Colors.red.withAlpha(40)),
+                                border:
+                                    Border.all(color: Colors.red.withAlpha(40)),
                               ),
-                              child: const Center(child: Text('Annuler', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w700, fontSize: 13))),
+                              child: Center(
+                                  child: Text(context.l10n.commonCancel,
+                                      style: const TextStyle(
+                                          color: Colors.red,
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13))),
                             ),
                           ),
                         ),
@@ -430,8 +659,17 @@ class _LobbyPageState extends State<LobbyPage>
                               ),
                               child: Center(
                                 child: _isLoading
-                                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                                    : const Text('REJOINDRE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13)),
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                            color: Colors.white,
+                                            strokeWidth: 2))
+                                    : Text(context.l10n.gameJoinRoom,
+                                        style: const TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w900,
+                                            fontSize: 13)),
                               ),
                             ),
                           ),
@@ -445,7 +683,11 @@ class _LobbyPageState extends State<LobbyPage>
 
             if (_isLoading && _mode == _LobbyMode.menu) ...[
               const SizedBox(height: 24),
-              SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: gold, strokeWidth: 2)),
+              SizedBox(
+                  width: 24,
+                  height: 24,
+                  child:
+                      CircularProgressIndicator(color: gold, strokeWidth: 2)),
             ],
           ],
         ),
@@ -455,7 +697,8 @@ class _LobbyPageState extends State<LobbyPage>
 
   // ─── Waiting for Opponent View ─────────────────────────────────────────
 
-  Widget _buildWaitingView(Color gold, Color txt, Color surface, Color subtleGold, bool isRed) {
+  Widget _buildWaitingView(
+      Color gold, Color txt, Color surface, Color subtleGold, bool isRed) {
     return Center(
       child: AnimatedBuilder(
         animation: _pulseController,
@@ -466,32 +709,46 @@ class _LobbyPageState extends State<LobbyPage>
             children: [
               // Match code display
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 20),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 40, vertical: 20),
                 decoration: BoxDecoration(
                   color: surface,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: gold.withAlpha((glow * 255).toInt()), width: 2),
-                  boxShadow: [BoxShadow(color: gold.withAlpha((glow * 60).toInt()), blurRadius: 25)],
+                  border: Border.all(
+                      color: gold.withAlpha((glow * 255).toInt()), width: 2),
+                  boxShadow: [
+                    BoxShadow(
+                        color: gold.withAlpha((glow * 60).toInt()),
+                        blurRadius: 25)
+                  ],
                 ),
                 child: Column(
                   children: [
-                    Text('CODE DE LA PARTIE',
-                      style: TextStyle(color: txt.withAlpha(120), fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 2),
+                    Text(
+                      context.l10n.gameWaitingShareCode,
+                      style: TextStyle(
+                          color: txt.withAlpha(120),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.5),
                     ),
                     const SizedBox(height: 10),
                     GestureDetector(
                       onTap: () {
                         if (_createdMatch != null) {
-                          Clipboard.setData(ClipboardData(text: _createdMatch!.matchCode));
+                          Clipboard.setData(
+                              ClipboardData(text: _createdMatch!.matchCode));
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Code copié: ${_createdMatch!.matchCode}'), duration: const Duration(seconds: 2)),
+                            SnackBar(
+                                content: Text(_createdMatch!.matchCode),
+                                duration: const Duration(seconds: 2)),
                           );
                         }
                       },
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
+                          LtrProtectedText(
                             _createdMatch?.matchCode ?? '------',
                             style: TextStyle(
                               fontSize: 36,
@@ -501,7 +758,8 @@ class _LobbyPageState extends State<LobbyPage>
                             ),
                           ),
                           const SizedBox(width: 12),
-                          Icon(Icons.copy_rounded, color: gold.withAlpha(140), size: 20),
+                          Icon(Icons.copy_rounded,
+                              color: gold.withAlpha(140), size: 20),
                         ],
                       ),
                     ),
@@ -516,20 +774,25 @@ class _LobbyPageState extends State<LobbyPage>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SizedBox(
-                    width: 20, height: 20,
-                    child: CircularProgressIndicator(color: gold, strokeWidth: 2),
+                    width: 20,
+                    height: 20,
+                    child:
+                        CircularProgressIndicator(color: gold, strokeWidth: 2),
                   ),
                   const SizedBox(width: 12),
                   Text(
-                    'En attente d\'un adversaire...',
-                    style: TextStyle(color: txt.withAlpha(160), fontSize: 14, fontWeight: FontWeight.w600),
+                    context.l10n.gameRematchWaiting,
+                    style: TextStyle(
+                        color: txt.withAlpha(160),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
 
               const SizedBox(height: 8),
               Text(
-                'Partagez le code avec votre ami',
+                context.l10n.gameWaitingShareCode,
                 style: TextStyle(color: txt.withAlpha(100), fontSize: 12),
               ),
 
@@ -539,13 +802,19 @@ class _LobbyPageState extends State<LobbyPage>
               GestureDetector(
                 onTap: _cancelMatch,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
                   decoration: BoxDecoration(
                     color: Colors.red.withAlpha(20),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: Colors.red.withAlpha(50)),
                   ),
-                  child: const Text('ANNULER', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w800, fontSize: 13, letterSpacing: 1)),
+                  child: Text(context.l10n.commonCancel.toUpperCase(),
+                      style: const TextStyle(
+                          color: Colors.red,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                          letterSpacing: 1)),
                 ),
               ),
             ],
@@ -585,7 +854,8 @@ class _LobbyPageState extends State<LobbyPage>
           mainAxisSize: MainAxisSize.min,
           children: [
             ShaderMask(
-              shaderCallback: (bounds) => AppColors.goldGradient.createShader(bounds),
+              shaderCallback: (bounds) =>
+                  AppColors.goldGradient.createShader(bounds),
               child: Icon(icon, size: 32, color: Colors.white),
             ),
             const SizedBox(height: 12),
@@ -649,7 +919,9 @@ class _WaitingRoomInlineState extends State<_WaitingRoomInline>
 
   void _startCountdown() {
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      setState(() { _countdown--; });
+      setState(() {
+        _countdown--;
+      });
       if (_countdown <= 0) {
         timer.cancel();
         _startGame();
@@ -661,17 +933,7 @@ class _WaitingRoomInlineState extends State<_WaitingRoomInline>
     if (!mounted) return;
 
     final provider = Provider.of<OnlineGameProvider>(context, listen: false);
-    final auth = Provider.of<AuthService>(context, listen: false);
-
-    if (widget.isHost) {
-      await provider.hostStartGame(
-        match: widget.matchData,
-        playerName: auth.displayName,
-        playerAvatar: auth.avatarUrl,
-      );
-    } else {
-      await provider.guestJoinGame(match: widget.matchData);
-    }
+    await provider.enterMatch(match: widget.matchData);
 
     if (!mounted) return;
     Navigator.pushReplacementNamed(context, '/online-game');
@@ -690,7 +952,8 @@ class _WaitingRoomInlineState extends State<_WaitingRoomInline>
     final isRed = theme.isRedTheme;
     final gold = AppColors.gold;
     final txt = isRed ? Colors.white : Colors.grey.shade900;
-    final surface = isRed ? Colors.white.withAlpha(12) : Colors.white.withAlpha(220);
+    final surface =
+        isRed ? Colors.white.withAlpha(12) : Colors.white.withAlpha(220);
 
     return Scaffold(
       backgroundColor: isRed ? const Color(0xFF0A0608) : Colors.grey.shade50,
@@ -716,7 +979,9 @@ class _WaitingRoomInlineState extends State<_WaitingRoomInline>
                   _buildPlayerCard(
                     name: widget.matchData.hostName,
                     avatar: widget.matchData.hostAvatar,
-                    gold: gold, txt: txt, surface: surface,
+                    gold: gold,
+                    txt: txt,
+                    surface: surface,
                     isRed: isRed,
                   ),
 
@@ -726,7 +991,8 @@ class _WaitingRoomInlineState extends State<_WaitingRoomInline>
                     child: Column(
                       children: [
                         ShaderMask(
-                          shaderCallback: (bounds) => AppColors.goldGradient.createShader(bounds),
+                          shaderCallback: (bounds) =>
+                              AppColors.goldGradient.createShader(bounds),
                           child: const Text(
                             'VS',
                             style: TextStyle(
@@ -739,8 +1005,10 @@ class _WaitingRoomInlineState extends State<_WaitingRoomInline>
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'Score cible: ${widget.matchData.targetScore}',
-                          style: TextStyle(color: txt.withAlpha(100), fontSize: 11),
+                          context.l10n
+                              .hudTargetScore(widget.matchData.targetScore),
+                          style: TextStyle(
+                              color: txt.withAlpha(100), fontSize: 11),
                         ),
                       ],
                     ),
@@ -748,9 +1016,12 @@ class _WaitingRoomInlineState extends State<_WaitingRoomInline>
 
                   // Guest card
                   _buildPlayerCard(
-                    name: widget.matchData.guestName ?? 'Adversaire',
+                    name:
+                        widget.matchData.guestName ?? context.l10n.termOpponent,
                     avatar: widget.matchData.guestAvatar,
-                    gold: gold, txt: txt, surface: surface,
+                    gold: gold,
+                    txt: txt,
+                    surface: surface,
                     isRed: isRed,
                   ),
                 ],
@@ -760,11 +1031,14 @@ class _WaitingRoomInlineState extends State<_WaitingRoomInline>
 
               // Countdown
               Container(
-                width: 80, height: 80,
+                width: 80,
+                height: 80,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: AppColors.goldGradient,
-                  boxShadow: [BoxShadow(color: gold.withAlpha(80), blurRadius: 25)],
+                  boxShadow: [
+                    BoxShadow(color: gold.withAlpha(80), blurRadius: 25)
+                  ],
                 ),
                 child: Center(
                   child: Text(
@@ -780,8 +1054,13 @@ class _WaitingRoomInlineState extends State<_WaitingRoomInline>
 
               const SizedBox(height: 16),
               Text(
-                _countdown > 0 ? 'La partie commence dans...' : 'C\'est parti!',
-                style: TextStyle(color: txt.withAlpha(140), fontSize: 14, fontWeight: FontWeight.w600),
+                _countdown > 0
+                    ? context.l10n.gameWaitingRoomTitle
+                    : context.l10n.commonPlayNow,
+                style: TextStyle(
+                    color: txt.withAlpha(140),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600),
               ),
             ],
           ),

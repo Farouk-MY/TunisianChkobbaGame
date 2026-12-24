@@ -1,19 +1,18 @@
 // lib/features/multiplayer/data/services/matchmaking_service.dart
 
 import 'dart:async';
-import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/services/supabase_service.dart';
 
-/// Match status constants
 class MatchStatus {
   static const waiting = 'waiting';
   static const playing = 'playing';
   static const finished = 'finished';
+  static const cancelled = 'cancelled';
 }
 
-/// Data class representing a match row from Supabase.
+/// Represents a match record from Supabase `public.matches`.
 class MatchData {
   final String id;
   final String matchCode;
@@ -25,7 +24,13 @@ class MatchData {
   final String? guestAvatar;
   final String status;
   final int targetScore;
+  final String mode; // '1v1' or '2v2'
+  final int stakeCoins;
+  final bool isPrivate;
+  final int stateVersion;
+  final DateTime? turnDeadlineAt;
   final String? winnerId;
+  final int? winningTeam;
   final int hostScore;
   final int guestScore;
   final DateTime createdAt;
@@ -41,7 +46,13 @@ class MatchData {
     this.guestAvatar,
     required this.status,
     required this.targetScore,
+    this.mode = '1v1',
+    this.stakeCoins = 0,
+    this.isPrivate = false,
+    this.stateVersion = 0,
+    this.turnDeadlineAt,
     this.winnerId,
+    this.winningTeam,
     required this.hostScore,
     required this.guestScore,
     required this.createdAt,
@@ -50,7 +61,10 @@ class MatchData {
   bool get isWaiting => status == MatchStatus.waiting;
   bool get isPlaying => status == MatchStatus.playing;
   bool get isFinished => status == MatchStatus.finished;
+  bool get isCancelled => status == MatchStatus.cancelled;
   bool get hasGuest => guestId != null;
+  bool get is2v2 => mode == '2v2';
+  int get requiredPlayers => is2v2 ? 4 : 2;
 
   factory MatchData.fromMap(Map<String, dynamic> map) {
     return MatchData(
@@ -64,224 +78,137 @@ class MatchData {
       guestAvatar: map['guest_avatar'] as String?,
       status: map['status'] as String? ?? MatchStatus.waiting,
       targetScore: map['target_score'] as int? ?? 21,
+      mode: map['mode'] as String? ?? '1v1',
+      stakeCoins: map['stake_coins'] as int? ?? 0,
+      isPrivate: map['is_private'] as bool? ?? false,
+      stateVersion: map['state_version'] as int? ?? 0,
+      turnDeadlineAt: map['turn_deadline_at'] != null
+          ? DateTime.tryParse(map['turn_deadline_at'].toString())
+          : null,
       winnerId: map['winner_id'] as String?,
+      winningTeam: map['winning_team'] as int?,
       hostScore: map['host_score'] as int? ?? 0,
       guestScore: map['guest_score'] as int? ?? 0,
-      createdAt: DateTime.parse(map['created_at'] as String),
+      createdAt: DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+          DateTime.now(),
     );
   }
 }
 
-/// Service responsible for match creation, joining, and lifecycle.
+/// Gateway delegating match mutations to the server-authoritative `chkobba-engine`
+/// Edge Function rather than direct client table writes.
+abstract class ChkobbaEngineGateway {
+  Future<Map<String, dynamic>> invoke(Map<String, dynamic> body);
+}
+
+class _SupabaseChkobbaEngineGateway implements ChkobbaEngineGateway {
+  @override
+  Future<Map<String, dynamic>> invoke(Map<String, dynamic> body) async {
+    final res = await SupabaseService.client.functions
+        .invoke('chkobba-engine', body: body);
+    if (res.data is Map) {
+      final map = Map<String, dynamic>.from(res.data as Map);
+      if (res.status >= 400 && map['error'] != null) {
+        throw Exception(map['error']);
+      }
+      return map;
+    }
+    throw Exception('Invalid response from chkobba-engine (${res.status})');
+  }
+}
+
+/// Service handling online match creation, joining, quick matchmaking, cancellation,
+/// and Realtime participant/status tracking via `chkobba-engine`.
 class MatchmakingService {
-  MatchmakingService._();
+  MatchmakingService._({ChkobbaEngineGateway? engineGateway})
+      : _engine = engineGateway ?? _SupabaseChkobbaEngineGateway();
+
   static final MatchmakingService instance = MatchmakingService._();
 
+  final ChkobbaEngineGateway _engine;
   RealtimeChannel? _matchChannel;
   StreamController<MatchData>? _matchStreamController;
 
-  // ─── Match Code Generation ─────────────────────────────────────────────────
+  Future<Map<String, dynamic>> invokeEngine(Map<String, dynamic> body) =>
+      _engine.invoke(body);
 
-  /// Generate a 6-character uppercase alphanumeric match code.
-  static String _generateMatchCode() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // No O/0/1/I confusion
-    final rng = Random.secure();
-    return List.generate(6, (_) => chars[rng.nextInt(chars.length)]).join();
+  Future<MatchData> createMatch({
+    int targetScore = 21,
+    String mode = '1v1',
+    int stakeCoins = 0,
+    bool isPrivate = false,
+  }) async {
+    if (!SupabaseService.isAuthenticated) {
+      throw Exception('Not authenticated');
+    }
+    final res = await _engine.invoke({
+      'action': 'create_match',
+      'mode': mode,
+      'targetScore': targetScore,
+      'stakeCoins': stakeCoins,
+      'isPrivate': isPrivate,
+    });
+    return MatchData.fromMap(Map<String, dynamic>.from(res['match'] as Map));
   }
 
-  // ─── Create Match ──────────────────────────────────────────────────────────
-
-  /// Create a new match. Returns the created [MatchData].
-  Future<MatchData> createMatch({int targetScore = 21}) async {
-    final userId = SupabaseService.currentUserId;
-    if (userId == null) throw Exception('Not authenticated');
-
-    // Fetch host profile for display info
-    final profile = await SupabaseService.client
-        .from('profiles')
-        .select('display_name, avatar_url')
-        .eq('id', userId)
-        .maybeSingle();
-
-    final hostName = profile?['display_name'] as String? ?? 'Joueur';
-    final hostAvatar = profile?['avatar_url'] as String?;
-
-    // Try generating a unique code (retry on collision)
-    String code;
-    int attempts = 0;
-    do {
-      code = _generateMatchCode();
-      attempts++;
-      if (attempts > 10) throw Exception('Failed to generate unique code');
-    } while (await _codeExists(code));
-
-    final data = await SupabaseService.client.from('matches').insert({
-      'match_code': code,
-      'host_id': userId,
-      'host_name': hostName,
-      'host_avatar': hostAvatar,
-      'target_score': targetScore,
-      'status': MatchStatus.waiting,
-    }).select().single();
-
-    debugPrint('[Matchmaking] Created match: $code');
-    return MatchData.fromMap(data);
-  }
-
-  Future<bool> _codeExists(String code) async {
-    final result = await SupabaseService.client
-        .from('matches')
-        .select('id')
-        .eq('match_code', code)
-        .eq('status', MatchStatus.waiting)
-        .maybeSingle();
-    return result != null;
-  }
-
-  // ─── Join by Code ──────────────────────────────────────────────────────────
-
-  /// Join a match by its 6-character code. Returns updated [MatchData].
   Future<MatchData> joinByCode(String code) async {
-    final userId = SupabaseService.currentUserId;
-    if (userId == null) throw Exception('Not authenticated');
-
-    final upperCode = code.toUpperCase().trim();
-
-    // Find the match
-    final matchRow = await SupabaseService.client
-        .from('matches')
-        .select()
-        .eq('match_code', upperCode)
-        .eq('status', MatchStatus.waiting)
-        .maybeSingle();
-
-    if (matchRow == null) {
-      throw Exception('Match not found or already started');
+    if (!SupabaseService.isAuthenticated) {
+      throw Exception('Not authenticated');
     }
-
-    final match = MatchData.fromMap(matchRow);
-
-    // Can't join own match
-    if (match.hostId == userId) {
-      throw Exception('Cannot join your own match');
-    }
-
-    // Fetch guest profile
-    final profile = await SupabaseService.client
-        .from('profiles')
-        .select('display_name, avatar_url')
-        .eq('id', userId)
-        .maybeSingle();
-
-    final guestName = profile?['display_name'] as String? ?? 'Joueur';
-    final guestAvatar = profile?['avatar_url'] as String?;
-
-    // Update match with guest info and set to playing
-    final updated = await SupabaseService.client
-        .from('matches')
-        .update({
-          'guest_id': userId,
-          'guest_name': guestName,
-          'guest_avatar': guestAvatar,
-          'status': MatchStatus.playing,
-        })
-        .eq('id', match.id)
-        .eq('status', MatchStatus.waiting) // Optimistic lock
-        .select()
-        .single();
-
-    debugPrint('[Matchmaking] Joined match: $upperCode');
-    return MatchData.fromMap(updated);
+    final res = await _engine.invoke({
+      'action': 'join_match',
+      'matchCode': code.toUpperCase().trim(),
+    });
+    return MatchData.fromMap(Map<String, dynamic>.from(res['match'] as Map));
   }
 
-  // ─── Quick Match ───────────────────────────────────────────────────────────
-
-  /// Find a random waiting match and join it, or create one if none available.
-  Future<MatchData> quickMatch({int targetScore = 21}) async {
-    final userId = SupabaseService.currentUserId;
-    if (userId == null) throw Exception('Not authenticated');
-
-    // Look for any waiting match not created by this user
-    final waitingMatches = await SupabaseService.client
-        .from('matches')
-        .select()
-        .eq('status', MatchStatus.waiting)
-        .neq('host_id', userId)
-        .order('created_at', ascending: true)
-        .limit(5);
-
-    if (waitingMatches.isNotEmpty) {
-      // Try to join the oldest one
-      final match = MatchData.fromMap(waitingMatches.first);
-      try {
-        return await joinByCode(match.matchCode);
-      } catch (e) {
-        debugPrint('[Matchmaking] Quick match join failed, creating: $e');
-      }
+  Future<MatchData> joinById(String matchId) async {
+    if (!SupabaseService.isAuthenticated) {
+      throw Exception('Not authenticated');
     }
-
-    // No matches available — create one
-    return createMatch(targetScore: targetScore);
+    final res = await _engine.invoke({
+      'action': 'join_match',
+      'matchId': matchId,
+    });
+    return MatchData.fromMap(Map<String, dynamic>.from(res['match'] as Map));
   }
 
-  // ─── Cancel Match ──────────────────────────────────────────────────────────
+  Future<MatchData> quickMatch({
+    int targetScore = 21,
+    String mode = '1v1',
+    int stakeCoins = 0,
+  }) async {
+    if (!SupabaseService.isAuthenticated) {
+      throw Exception('Not authenticated');
+    }
+    final res = await _engine.invoke({
+      'action': 'quick_match',
+      'mode': mode,
+      'targetScore': targetScore,
+      'stakeCoins': stakeCoins,
+    });
+    return MatchData.fromMap(Map<String, dynamic>.from(res['match'] as Map));
+  }
 
-  /// Cancel (delete) a waiting match. Only the host can do this.
   Future<void> cancelMatch(String matchId) async {
-    final userId = SupabaseService.currentUserId;
-    if (userId == null) return;
-
-    await SupabaseService.client
-        .from('matches')
-        .delete()
-        .eq('id', matchId)
-        .eq('host_id', userId)
-        .eq('status', MatchStatus.waiting);
-
+    if (!SupabaseService.isAuthenticated) return;
+    await _engine.invoke({
+      'action': 'cancel_match',
+      'matchId': matchId,
+    });
     debugPrint('[Matchmaking] Cancelled match: $matchId');
   }
 
-  // ─── Fetch Match ───────────────────────────────────────────────────────────
-
-  /// Fetch a single match by ID.
   Future<MatchData?> getMatch(String matchId) async {
     final data = await SupabaseService.client
         .from('matches')
         .select()
         .eq('id', matchId)
         .maybeSingle();
-
     if (data == null) return null;
     return MatchData.fromMap(data);
   }
 
-  // ─── Update Match Result ───────────────────────────────────────────────────
-
-  /// Update a match with final results (called by host on game end).
-  Future<void> finishMatch({
-    required String matchId,
-    required String winnerId,
-    required int hostScore,
-    required int guestScore,
-  }) async {
-    await SupabaseService.client
-        .from('matches')
-        .update({
-          'status': MatchStatus.finished,
-          'winner_id': winnerId,
-          'host_score': hostScore,
-          'guest_score': guestScore,
-          'finished_at': DateTime.now().toIso8601String(),
-        })
-        .eq('id', matchId);
-
-    debugPrint('[Matchmaking] Match finished: $matchId winner=$winnerId');
-  }
-
-  // ─── Realtime: Listen to Match Changes ─────────────────────────────────────
-
-  /// Subscribe to real-time changes on a specific match.
-  /// Returns a stream of [MatchData] updates.
   Stream<MatchData> listenToMatch(String matchId) {
     _matchStreamController?.close();
     _matchStreamController = StreamController<MatchData>.broadcast();
@@ -309,61 +236,10 @@ class MatchmakingService {
     return _matchStreamController!.stream;
   }
 
-  /// Stop listening to match changes.
   void stopListening() {
     _matchChannel?.unsubscribe();
     _matchChannel = null;
     _matchStreamController?.close();
     _matchStreamController = null;
-  }
-
-  // ─── ELO Update ────────────────────────────────────────────────────────────
-
-  /// Update ELO ratings for both players after a match.
-  /// Uses standard ELO formula: K=32.
-  Future<void> updateElo({
-    required String winnerId,
-    required String loserId,
-  }) async {
-    try {
-      // Fetch current ratings
-      final profiles = await SupabaseService.client
-          .from('profiles')
-          .select('id, elo_rating, games_played, games_won, total_chkobbas')
-          .or('id.eq.$winnerId,id.eq.$loserId');
-
-      if (profiles.length < 2) return;
-
-      final winnerProfile = profiles.firstWhere((p) => p['id'] == winnerId);
-      final loserProfile = profiles.firstWhere((p) => p['id'] == loserId);
-
-      final winnerElo = winnerProfile['elo_rating'] as int? ?? 1000;
-      final loserElo = loserProfile['elo_rating'] as int? ?? 1000;
-
-      // ELO calculation (K=32)
-      const k = 32;
-      final expectedWinner = 1.0 / (1.0 + pow(10, (loserElo - winnerElo) / 400.0));
-      final expectedLoser = 1.0 - expectedWinner;
-
-      final newWinnerElo = (winnerElo + k * (1 - expectedWinner)).round();
-      final newLoserElo = (loserElo + k * (0 - expectedLoser)).round().clamp(100, 9999);
-
-      // Update winner
-      await SupabaseService.client.from('profiles').update({
-        'elo_rating': newWinnerElo,
-        'games_played': (winnerProfile['games_played'] as int? ?? 0) + 1,
-        'games_won': (winnerProfile['games_won'] as int? ?? 0) + 1,
-      }).eq('id', winnerId);
-
-      // Update loser
-      await SupabaseService.client.from('profiles').update({
-        'elo_rating': newLoserElo,
-        'games_played': (loserProfile['games_played'] as int? ?? 0) + 1,
-      }).eq('id', loserId);
-
-      debugPrint('[Matchmaking] ELO updated: winner $winnerElo→$newWinnerElo, loser $loserElo→$newLoserElo');
-    } catch (e) {
-      debugPrint('[Matchmaking] ELO update failed: $e');
-    }
   }
 }
